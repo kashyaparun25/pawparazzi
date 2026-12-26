@@ -6,7 +6,7 @@
 
 I wanted a cat on my screen, so I made one. It runs after your mouse, gets bored, plays with yarn and falls asleep next to whatever you're working on. You can also pick it up and throw it. It lands on its feet, obviously.
 
-The whole thing is written in [Blood](https://github.com/anomalyco/blood), and the Mac download is under 1 MB.
+Nearly all of it is written in [Blood](https://github.com/anomalyco/blood), and the Mac download is under 1 MB.
 
 ## Pick it up
 
@@ -39,8 +39,8 @@ One switch and he's undercover. He gets a fedora, dark glasses, a trench coat an
 On the Mac there's also a live cat in the menu bar. It watches your pointer and opens this:
 
 <p>
-  <img src="docs/panel.png" height="420" alt="The menu bar panel with coats, switches, toys, volume and size" />
-  <img src="docs/studio.png" height="420" alt="The studio window, where every move can be played and slowed down" />
+  <img src="docs/panel.png" height="330" alt="The menu bar panel with coats, switches, toys, volume and size" />
+  <img src="docs/studio.png" height="330" alt="The studio window, where every move can be played and slowed down" />
 </p>
 
 ## Get it
