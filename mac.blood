@@ -1,0 +1,82 @@
+namespace pawparazzi
+
+@repr(C) @derive(Copy)
+struct Point { x: f64, y: f64 }
+@repr(C) @derive(Copy)
+struct Rect { x: f64, y: f64, w: f64, h: f64 }
+@repr(C) @derive(Copy)
+struct Slot { v: u64 }
+@repr(C) @derive(Copy)
+struct Region { x: u64, y: u64, z: u64, w: u64, h: u64, d: u64 }
+
+extern service Mac {
+    fn triple(obj:u64,cmd:u64,a:u64,b:u64,d:u64) -> u64 = "objc_msgSend"
+    fn volume(obj:u64,cmd:u64,n:f32) = "objc_msgSend"
+    fn key(source:i32,key:u16) -> u8 = "CGEventSourceKeyState"
+    fn count(source:i32,kind:u32) -> u32 = "CGEventSourceCounterForEventType"
+    fn trusted() -> u8 = "AXIsProcessTrusted"
+    fn ask(options:u64) -> u8 = "AXIsProcessTrustedWithOptions"
+    fn app(pid:i32) -> u64 = "AXUIElementCreateApplication"
+    fn patience(el:u64,seconds:f32) -> i32 = "AXUIElementSetMessagingTimeout"
+    fn attribute(el:u64,name:u64,mut out:Slot) -> i32 = "AXUIElementCopyAttributeValue"
+    fn measure(el:u64,name:u64,arg:u64,mut out:Slot) -> i32 = "AXUIElementCopyParameterizedAttributeValue"
+    fn unpack(v:u64,kind:u32,mut out:Rect) -> u8 = "AXValueGetValue"
+    fn windows(options:u32,relative:u32) -> u64 = "CGWindowListCopyWindowInfo"
+    fn bounds(d:u64,mut out:Rect) -> u8 = "CGRectMakeWithDictionaryRepresentation"
+    fn release(o:u64) = "CFRelease"
+    fn cls(s: std.ffi.CStr) -> u64 = "objc_getClass"
+    fn sel(s: std.ffi.CStr) -> u64 = "sel_registerName"
+    fn get(obj: u64, cmd: u64) -> u64 = "objc_msgSend"
+    fn arg(obj: u64, cmd: u64, n: u64) -> u64 = "objc_msgSend"
+    fn pt(obj: u64, cmd: u64) -> Point = "objc_msgSend"
+    fn win(obj: u64, cmd: u64, move r: Rect, mask: u64, backing: u64, delay: u8) -> u64 = "objc_msgSend"
+
+    fn pair(obj:u64, cmd:u64, a:u64, b:u64) -> u64 = "objc_msgSend"
+    fn text(obj:u64, cmd:u64, s:std.ffi.CStr) -> u64 = "objc_msgSend"
+    fn scalar(obj:u64, cmd:u64, x:f64) -> u64 = "objc_msgSend"
+    fn number(obj:u64, cmd:u64) -> f64 = "objc_msgSend"
+    fn place(obj:u64, cmd:u64, move r:Rect) -> u64 = "objc_msgSend"
+    fn position(obj:u64, cmd:u64, move p:Point) -> u64 = "objc_msgSend"
+    fn event(app:u64, cmd:u64, mask:u64, date:u64, mode:u64, dequeue:u8) -> u64 = "objc_msgSend"
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn drain(pool:u64) = "objc_autoreleasePoolPop"
+    fn time() -> f64 = "CACurrentMediaTime"
+    fn rand(n:u32) -> u32 = "arc4random_uniform"
+    fn floats(obj:u64,cmd:u64,@ptr data:[f32],bytes:u64,slot:u64) -> u64 = "objc_msgSend"
+    fn canvas(obj:u64,cmd:u64,format:u64,w:u64,h:u64,mips:u8) -> u64 = "objc_msgSend"
+    fn bitmap(obj:u64,cmd:u64,planes:u64,w:u64,h:u64,bits:u64,samples:u64,alpha:u8,planar:u8,space:u64,format:u64,row:u64,pixel:u64) -> u64 = "objc_msgSend"
+    fn copy_out(obj:u64,cmd:u64,to:u64,row:u64,move r:Region,level:u64) = "objc_msgSend"
+    fn popup(obj:u64,cmd:u64,move r:Rect,down:u8) -> u64 = "objc_msgSend"
+    fn area(obj:u64,cmd:u64) -> Rect = "objc_msgSend"
+    fn device() -> u64 = "MTLCreateSystemDefaultDevice"
+}
+fn get(o:u64,s:std.ffi.CStr) -> u64 needs { Mac } { Mac.get(o,Mac.sel(s)) }
+fn set(o:u64,s:std.ffi.CStr,v:u64) needs { Mac } { let _ = Mac.arg(o,Mac.sel(s),v) }
+fn alloc(s:std.ffi.CStr) -> u64 needs { Mac } { get(Mac.cls(s),c"alloc") }
+fn ns(s:std.ffi.CStr) -> u64 needs { Mac } { Mac.text(Mac.cls(c"NSString"),Mac.sel(c"stringWithUTF8String:"),s) }
+fn rect(x:f64,y:f64,w:f64,h:f64) -> Rect { Rect{x,y,w,h} }
+fn frame(o:u64,r:Rect) needs { Mac } { let _ = Mac.place(o,Mac.sel(c"setFrame:"),r) }
+fn add(parent:u64,child:u64) needs { Mac } { set(parent,c"addSubview:",child) }
+fn overlay(level:u64) -> u64 needs { Mac } {
+    let w = Mac.win(alloc(c"NSPanel"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),rect(300.0,300.0,108.0,108.0),128,2,0)
+    set(w,c"setOpaque:",0)
+    set(w,c"setBackgroundColor:",get(Mac.cls(c"NSColor"),c"clearColor"))
+    set(w,c"setHasShadow:",0)
+    set(w,c"setHidesOnDeactivate:",0)
+    set(w,c"setIgnoresMouseEvents:",1)
+    set(w,c"setLevel:",level)
+    set(w,c"setCollectionBehavior:",273)
+    let _ = get(w,c"orderFrontRegardless")
+    w
+}
+fn pump(app:u64,until:f64) needs { Mac } {
+    let mode = ns(c"kCFRunLoopDefaultMode")
+    loop {
+        let remaining = until - Mac.time()
+        if remaining <= 0.0 { break }
+        let date = Mac.scalar(Mac.cls(c"NSDate"),Mac.sel(c"dateWithTimeIntervalSinceNow:"),remaining)
+        let e = Mac.event(app,Mac.sel(c"nextEventMatchingMask:untilDate:inMode:dequeue:"),0xffffffffffffffff,date,mode,1)
+        if e == 0 { break }
+        set(app,c"sendEvent:",e)
+    }
+}

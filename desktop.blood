@@ -1,0 +1,117 @@
+namespace pawparazzi
+
+// Linux and Windows. The cat is the same one the Mac runs; only the windows, pointer and sound come from desktop.c.
+extern service Desk {
+    fn start() -> i32 = "paw_start"
+    fn draw(i:i32,u:[f32],x:f64,y:f64,wide:f64,takes_clicks:i32) = "paw_draw"
+    fn hide(i:i32) = "paw_hide"
+    fn sense(mut out:[f64]) = "paw_sense"
+    fn room(x:f64,y:f64,mut out:[f64]) = "paw_room"
+    fn caret(size:f64,mut out:[f64]) -> i32 = "paw_caret"
+    fn sound(i:i32) = "paw_sound"
+    fn load(mut v:[f64]) = "paw_load"
+    fn save(v:[f64]) = "paw_save"
+    fn time() -> f64 = "paw_time"
+    fn rand(n:u32) -> u32 = "paw_rand"
+    fn rest(until:f64) = "paw_rest"
+}
+fn yard_at(p:Point) -> Rect needs { Desk } {
+    let r:[f64;5] = [0.0,0.0,0.0,0.0,1.0]
+    Desk.room(p.x,p.y,mut r)
+    rect(r[0],r[1],r[2],r[3])
+}
+fn desktop_app() needs { Desk } {
+    if Desk.start()!=0 { return }
+    let sizes:[f64;4] = [76.0,108.0,140.0,176.0]
+    // coat, size, toy, sound, agent
+    let cfg:[f64;5] = [0.0,1.0,1.0,1.0,0.0]
+    Desk.load(mut cfg)
+    let s:[f64;6] = [0.0,0.0,0.0,0.0,0.0,0.0]
+    Desk.sense(mut s)
+    let pt = Point{x:s[0],y:s[1]}
+    let a = Cat{x:pt.x,y:pt.y,q:standing(),from:standing()}
+    let life = Life{old:pt}
+    let toy = Toy{}
+    let room = yard_at(pt)
+    let last = Desk.time()
+    let meow = last+180.0+Desk.rand(301).to_f64()
+    let buttons:u64 = 0
+    let spot = Point{x:0.0,y:0.0}
+    let known = false
+    let looked = 0.0
+    loop {
+        let now = Desk.time()
+        let dt = (now-last).clamp(0.001,0.05)
+        last = now
+        Desk.sense(mut s)
+        let hand = Point{x:s[0],y:s[1]}
+        let mask = s[2].to_u64()
+        let keys = s[3].to_u64()
+        let near_screen:[f64;5] = [0.0,0.0,0.0,0.0,1.0]
+        Desk.room(hand.x,hand.y,mut near_screen)
+        let agent = cfg[4]>0.5
+        let size = sizes[cfg[1].to_u64()%4]*near_screen[4].clamp(1.0,3.0)
+        let on_cat = life.mood!=.Air && body_hit(a,size,hand)
+        let fresh = mask-(mask&buttons)
+        let trigger:u64 = 99
+        // Pointing at the cat turns the other buttons into its settings.
+        if on_cat {
+            let changed = true
+            if fresh&2!=0 { cfg[0] = ((cfg[0].to_u64()+1)%8).to_f64() }
+            else if fresh&4!=0 { cfg[4] = 1.0-cfg[4] }
+            else if s[4]!=0.0 { cfg[1] = (cfg[1]+(if s[4]>0.0 {1.0} else {-1.0})).clamp(0.0,3.0) }
+            else { changed = false }
+            if changed { Desk.save(cfg) }
+            if s[5]>0.5 { break }
+        } else if fresh!=0 && !agent {
+            trigger = if fresh&1!=0 {8} else if fresh&2!=0 {9} else {10}
+        }
+        if keys>0 && now-looked>0.12 { looked = now
+            let c:[f64;2] = [0.0,0.0]
+            known = Desk.caret(size,mut c)!=0
+            spot = Point{x:c[0],y:c[1]}
+        }
+        let auto = trigger==99 && a.kind==.Sit && a.still>3.7 && now>=meow && cfg[3]>0.5
+        let tempted = trigger==99 && !auto && a.kind==.Sit && a.still>4.95 && a.still<5.3 && toy.show>0.9 && !toy.held && toy.since>0.7 && length(toy.x-a.x,toy.y-a.y)<size
+        if auto {trigger = 14}
+        if tempted {trigger = if toy.x<a.x {8} else {9}}
+        let on_toy = toy.show>0.5 && length(hand.x-toy.x,hand.y-toy.y-toy.high)<1.35*size*0.165
+        let press = mask==1 && buttons==0
+        let h = Hands{at:hand,press,down:mask==1,keys:if keys>0 {1} else {0},caret:spot,caret_known:known,
+            beside:true,reach:!on_toy && !toy.held,buddy:true,agent,luck:Desk.rand(1000).to_f64()/1000.0}
+        buttons = mask
+        if life.mood==.Desk || (known && life.burst>=2.0 && life.quiet<0.5 && !(life.mood is .Held | .Air)) { room = yard_at(spot) }
+        else if life.mood!=.Agent || life.part==.Pipe { room = yard_at(Point{x:a.x,y:a.y}) }
+        let old = a.kind
+        let before = life
+        let w = live_on(life,a,h,size,dt,room,trigger,auto || tempted)
+        life = w.life
+        a = w.cat
+        let lifted = life.mood==.Held && life.held>=0.28 && before.held<0.28
+        if old!=a.kind || lifted || (trigger<18 && life.mood==.Follow) {
+            let k = a.kind
+            let fx:u64 = if k==.Meow || lifted {0} else if k is .Left | .Right | .Hop {1} else if k is .Purr | .Pat {2} else if k==.Dizzy {3} else {4}
+            if fx==0 { meow = now+180.0+Desk.rand(301).to_f64() }
+            if fx<4 && cfg[3]>0.5 && !tempted { Desk.sound(fx.to_i32()) }
+        }
+        let u:[f32;256] = [0.0f32;256]
+        toy = play(toy,a,size,hand,press && life.mood!=.Held,mask==1 && life.mood!=.Held,if agent {0} else {cfg[2].to_u64()},room,dt)
+        if toy.show>0.0 {
+            let r = size*0.165
+            toy_paint(mut u,toy,cfg[2].to_u64(),r,now)
+            put(mut u,0,0.0,0.0,1.0,1.0)
+            put(mut u,1,-0.75/0.165,-0.75/0.165,0.75/0.165,0.75/0.165)
+            Desk.draw(0,u,toy.x,toy.y,size*1.5,if on_toy || toy.held {1} else {0})
+        } else { Desk.hide(0) }
+        let seen = live(life,a,if life.mood==.Follow {toy.look} else {0.0},0.0,cfg[0].to_u64(),coat(cfg[0].to_u64()),false)
+        let rim = screen_edge(life,a,size,room)
+        seen.edge = rim.x
+        seen.side = rim.y
+        seen.clock = now%1000.0
+        skeleton(mut u,seen)
+        put(mut u,0,0.0,0.0,1.0,1.0)
+        put(mut u,1,-1.869,-1.484,1.869,2.254)
+        Desk.draw(1,u,a.x,a.y,size*2.0,if life.mood==.Held || (life.hover>0.22 && life.mood!=.Air) {1} else {0})
+        Desk.rest(now+(if a.kind==.Sleep && !toy.held {1.0/30.0} else {1.0/60.0}))
+    }
+}

@@ -1,0 +1,245 @@
+namespace pawparazzi
+
+// The menu bar cat and the panel it opens. A plain menu would freeze the cat while it is open, so this is a small window.
+@derive(Copy)
+struct Bar {
+    item:u64, icon:u64, panel:u64, view:u64, stage:u64, access:u64, moves:u64, pause:u64, tall:f64,
+    turn:f64=0.0, nod:f64=0.0, joy:f64=0.0, drawn:f64=0.0, key:u64=999999
+}
+fn symbol(s:std.ffi.CStr) -> u64 needs { Mac } {
+    Mac.pair(Mac.cls(c"NSImage"),Mac.sel(c"imageWithSystemSymbolName:accessibilityDescription:"),ns(s),0)
+}
+// Head and shoulders, the framing used for the menu bar and for every coat button.
+fn bust(coat_id:u64,rgb:u64,agent:bool) -> Scene {
+    let q = sit(0.0)
+    q.turn = 0.0
+    Scene{q,tail:tail_rest(q,0.0),yaw:0.0,coat:coat_id,rgb,kind:.Sit,p:0.0,bones:false,agent}
+}
+fn portrait(g:Gpu,s:Scene,size:f64) -> u64 needs { Mac } {
+    let px = (size*2.0).to_u64()
+    let d = Mac.canvas(Mac.cls(c"MTLTextureDescriptor"),Mac.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),70,px,px,0)
+    set(d,c"setUsage:",4)
+    set(d,c"setStorageMode:",0)
+    let texture = Mac.arg(g.device,Mac.sel(c"newTextureWithDescriptor:"),d)
+    let u:[f32;256] = [0.0f32;256]
+    skeleton(mut u,s)
+    let f = pass(g,texture,rect(0.0,0.0,0.0,0.0))
+    stamp(f,g.badge,mut u,rect(0.0,0.0,1.0,1.0),if s.agent {rect(-0.44,0.29,0.44,1.17)} else {rect(-0.39,0.31,0.39,1.09)})
+    let _ = get(f.pen,c"endEncoding")
+    let _ = get(f.buffer,c"commit")
+    let _ = get(f.buffer,c"waitUntilCompleted")
+    let rep = Mac.bitmap(alloc(c"NSBitmapImageRep"),Mac.sel(c"initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bitmapFormat:bytesPerRow:bitsPerPixel:"),
+        0,px,px,8,4,1,0,ns(c"NSDeviceRGBColorSpace"),0,px*4,32)
+    Mac.copy_out(texture,Mac.sel(c"getBytes:bytesPerRow:fromRegion:mipmapLevel:"),get(rep,c"bitmapData"),px*4,Region{x:0,y:0,z:0,w:px,h:px,d:1},0)
+    let im = Mac.position(alloc(c"NSImage"),Mac.sel(c"initWithSize:"),Point{x:size,y:size})
+    set(im,c"addRepresentation:",rep)
+    let _ = get(rep,c"release")
+    let _ = get(texture,c"release")
+    get(im,c"autorelease")
+}
+
+fn caption(v:u64,s:u64,x:f64,y:f64) needs { Mac } {
+    let l = Mac.arg(Mac.cls(c"NSTextField"),Mac.sel(c"labelWithString:"),s)
+    set(l,c"setFont:",Mac.scalar(Mac.cls(c"NSFont"),Mac.sel(c"systemFontOfSize:"),13.0))
+    let _ = get(l,c"sizeToFit")
+    let _ = Mac.position(l,Mac.sel(c"setFrameOrigin:"),Point{x,y})
+    add(v,l)
+}
+fn glyph(v:u64,s:std.ffi.CStr,x:f64,y:f64) needs { Mac } {
+    let i = Mac.arg(Mac.cls(c"NSImageView"),Mac.sel(c"imageViewWithImage:"),symbol(s))
+    set(i,c"setContentTintColor:",get(Mac.cls(c"NSColor"),c"secondaryLabelColor"))
+    frame(i,rect(x,y,20.0,18.0))
+    add(v,i)
+}
+fn rule(v:u64,y:f64) needs { Mac } {
+    let b = Mac.place(alloc(c"NSBox"),Mac.sel(c"initWithFrame:"),rect(14.0,y,292.0,1.0))
+    set(b,c"setBoxType:",2)
+    add(v,b)
+}
+// One row of choices. The tag says which row; the loop asks the control which segment was picked.
+fn choices(v:u64,q:u64,tag:u64,y:f64,first:u64,n:u64) needs { Mac } {
+    let c = Mac.place(alloc(c"NSSegmentedControl"),Mac.sel(c"initWithFrame:"),rect(112.0,y,196.0,26.0))
+    set(c,c"setSegmentCount:",n)
+    set(c,c"setSegmentDistribution:",2)
+    for i in 0..n {
+        let name = title(if first+i==39 && tag==72 {57} else {first+i})
+        let art:u64 = if tag==71 { symbol(if i==0 {c"speaker.slash.fill"} else if i==1 {c"speaker.wave.1.fill"} else if i==2 {c"speaker.wave.2.fill"} else {c"speaker.wave.3.fill"}) } else {0}
+        let text = if tag==70 { ns(if i==0 {c"S"} else if i==1 {c"M"} else if i==2 {c"L"} else {c"XL"}) }
+            else if tag==72 { ns(if i==0 {c"–"} else if i==1 {c"🧶"} else if i==2 {c"🐭"} else if i==3 {c"🪶"} else if i==4 {c"🐟"} else {c"🔴"}) }
+            else {name}
+        if art!=0 { let _ = Mac.pair(art,Mac.sel(c"setAccessibilityDescription:"),name,0)
+            let _ = Mac.pair(c,Mac.sel(c"setImage:forSegment:"),art,i)
+        } else { let _ = Mac.pair(c,Mac.sel(c"setLabel:forSegment:"),text,i) }
+        let _ = Mac.pair(c,Mac.sel(c"setToolTip:forSegment:"),name,i)
+    }
+    set(c,c"setTarget:",q)
+    set(c,c"setAction:",Mac.sel(c"addObject:"))
+    set(c,c"setTag:",tag)
+    add(v,c)
+}
+fn flip(v:u64,q:u64,tag:u64,y:f64,art:std.ffi.CStr) needs { Mac } {
+    glyph(v,art,14.0,y+3.0)
+    caption(v,title(tag),42.0,y+4.0)
+    let s = Mac.place(alloc(c"NSSwitch"),Mac.sel(c"initWithFrame:"),rect(264.0,y,42.0,24.0))
+    set(s,c"setControlSize:",1)
+    set(s,c"setTarget:",q)
+    set(s,c"setAction:",Mac.sel(c"addObject:"))
+    set(s,c"setTag:",tag)
+    set(s,c"setAccessibilityLabel:",title(tag))
+    add(v,s)
+}
+fn bar(g:Gpu,q:u64) -> Bar needs { Mac } {
+    let item = Mac.scalar(get(Mac.cls(c"NSStatusBar"),c"systemStatusBar"),Mac.sel(c"statusItemWithLength:"),30.0)
+    let _ = get(item,c"retain")
+    let icon = get(item,c"button")
+    set(icon,c"setTarget:",q)
+    set(icon,c"setAction:",Mac.sel(c"addObject:"))
+    // Right and left clicks both open it.
+    set(icon,c"sendActionOn:",10)
+    set(icon,c"setTag:",61)
+    set(icon,c"setToolTip:",ns(c"Pawparazzi"))
+    set(icon,c"setAccessibilityLabel:",ns(c"Pawparazzi"))
+
+    let tall = 512.0
+    let w = Mac.win(alloc(c"NSPanel"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),rect(0.0,0.0,320.0,tall),32897,2,0)
+    set(w,c"setTitlebarAppearsTransparent:",1)
+    set(w,c"setTitleVisibility:",1)
+    set(w,c"setHidesOnDeactivate:",0)
+    set(w,c"setReleasedWhenClosed:",0)
+    set(w,c"setMovable:",0)
+    set(w,c"setLevel:",101)
+    set(w,c"setCollectionBehavior:",257)
+    set(w,c"setAnimationBehavior:",5)
+    set(w,c"setTitle:",ns(c"Pawparazzi"))
+    let back = Mac.place(alloc(c"NSVisualEffectView"),Mac.sel(c"initWithFrame:"),rect(0.0,0.0,320.0,tall))
+    set(back,c"setMaterial:",5)
+    set(back,c"setState:",1)
+    set(w,c"setContentView:",back)
+    let v = Mac.place(alloc(c"NSView"),Mac.sel(c"initWithFrame:"),rect(0.0,0.0,320.0,tall))
+    add(back,v)
+
+    let stage = surface(g,v,rect(12.0,tall-126.0,296.0,114.0))
+    let _ = Mac.scalar(stage,Mac.sel(c"setCornerRadius:"),12.0)
+    set(stage,c"setMasksToBounds:",1)
+    fit(stage,296.0,114.0,2.0)
+    for i in 0..8 {
+        let b = Mac.place(alloc(c"NSButton"),Mac.sel(c"initWithFrame:"),rect(11.0+(i%8).to_f64()*33.5,tall-172.0,32.0,36.0))
+        command(b,q,18+i)
+        set(b,c"setBordered:",0)
+        set(b,c"setImagePosition:",1)
+        set(b,c"setImage:",portrait(g,bust(i,coat(i),false),30.0))
+        set(b,c"setToolTip:",title(18+i))
+        set(b,c"setAccessibilityLabel:",title(18+i))
+        set(b,c"setWantsLayer:",1)
+        let _ = Mac.scalar(get(b,c"layer"),Mac.sel(c"setCornerRadius:"),9.0)
+        add(v,b)
+    }
+    let more = button(v,q,63,rect(280.0,tall-168.0,28.0,28.0))
+    set(more,c"setBordered:",0)
+    set(more,c"setImage:",symbol(c"paintpalette.fill"))
+    set(more,c"setImagePosition:",1)
+    set(more,c"setToolTip:",title(46))
+    set(more,c"setAccessibilityLabel:",title(46))
+    rule(v,tall-181.0)
+    flip(v,q,59,tall-213.0,c"eyeglasses")
+    flip(v,q,60,tall-241.0,c"keyboard")
+    flip(v,q,41,tall-269.0,c"bubble.left")
+    flip(v,q,42,tall-297.0,c"eye.slash")
+    rule(v,tall-306.0)
+    glyph(v,c"tennisball",14.0,tall-335.0)
+    caption(v,ns(c"Toy"),42.0,tall-334.0)
+    choices(v,q,72,tall-339.0,34,6)
+    glyph(v,c"speaker.wave.2",14.0,tall-365.0)
+    caption(v,ns(c"Volume"),42.0,tall-364.0)
+    choices(v,q,71,tall-369.0,30,4)
+    glyph(v,c"arrow.up.left.and.arrow.down.right",14.0,tall-395.0)
+    caption(v,ns(c"Size"),42.0,tall-394.0)
+    choices(v,q,70,tall-399.0,26,4)
+    glyph(v,c"cursorarrow",14.0,tall-425.0)
+    caption(v,ns(c"Pointer"),42.0,tall-424.0)
+    choices(v,q,73,tall-429.0,39,2)
+    glyph(v,c"pawprint.fill",14.0,tall-455.0)
+    caption(v,ns(c"Do a trick"),42.0,tall-454.0)
+    let moves = Mac.popup(alloc(c"NSPopUpButton"),Mac.sel(c"initWithFrame:pullsDown:"),rect(111.0,tall-460.0,199.0,26.0),1)
+    let list = get(moves,c"menu")
+    let head = menu_item(list,0,64)
+    set(head,c"setAction:",0)
+    for i in 0..18 { let _ = menu_item(list,q,i) }
+    add(v,moves)
+    rule(v,tall-469.0)
+    let pause = button(v,q,43,rect(8.0,tall-504.0,104.0,30.0))
+    let _ = button(v,q,44,rect(108.0,tall-504.0,104.0,30.0))
+    set(Mac.arg(v,Mac.sel(c"viewWithTag:"),44),c"setTitle:",ns(c"Studio…"))
+    let _ = button(v,q,45,rect(208.0,tall-504.0,104.0,30.0))
+    set(Mac.arg(v,Mac.sel(c"viewWithTag:"),45),c"setTitle:",ns(c"Quit"))
+    let access = button(back,q,62,rect(8.0,4.0,304.0,30.0))
+    Bar{item,icon,panel:w,view:v,stage,access,moves,pause,tall}
+}
+// Shows the current settings on every control in the panel.
+fn refresh(b:Bar,cfg:[u64]) needs { Mac } {
+    for i in 0..8 {
+        let o = Mac.arg(b.view,Mac.sel(c"viewWithTag:"),18+i)
+        let on = cfg[0]==i
+        let shade = if on {get(Mac.cls(c"NSColor"),c"systemYellowColor")} else {get(Mac.cls(c"NSColor"),c"clearColor")}
+        set(get(o,c"layer"),c"setBackgroundColor:",get(shade,c"CGColor"))
+        set(o,c"setAccessibilityValue:",if on {ns(c"selected")} else {0})
+    }
+    let picks = [cfg[1]%4,cfg[2]%4,cfg[3]%6,cfg[4]%2]
+    for i in 0..4 { set(Mac.arg(b.view,Mac.sel(c"viewWithTag:"),70+i),c"setSelectedSegment:",picks[i]) }
+    let flips = [cfg[8],cfg[9],cfg[5],cfg[6]]
+    let tags = [59u64,60,41,42]
+    for i in 0..4 { set(Mac.arg(b.view,Mac.sel(c"viewWithTag:"),tags[i]),c"setState:",flips[i]) }
+    for i in 0..9 { set(Mac.arg(b.moves,Mac.sel(c"itemAtIndex:"),i+1),c"setTitle:",title(if cfg[8]==1 {i+100} else {i})) }
+}
+fn icon_area(b:Bar) -> Rect needs { Mac } { Mac.area(get(b.icon,c"window"),Mac.sel(c"frame")) }
+fn inside(r:Rect,p:Point) -> bool { p.x>=r.x && p.x<r.x+r.w && p.y>=r.y && p.y<=r.y+r.h }
+fn open_bar(b:Bar,pointer:Point) needs { Mac } {
+    let at = icon_area(b)
+    // Every display has its own copy of the icon, so open under the one that was clicked.
+    let clicked = room_at(pointer)
+    if pointer.y>=clicked.y+clicked.h { at = rect(pointer.x,clicked.y+clicked.h,0.0,0.0) }
+    let room = room_at(Point{x:at.x+at.w*0.5,y:at.y})
+    // Without the permission there is one more row, at the bottom.
+    let extra:f64 = if Mac.trusted()==0 {32.0} else {0.0}
+    let hide:u64 = if extra==0.0 {1} else {0}
+    set(b.access,c"setHidden:",hide)
+    let _ = Mac.position(b.panel,Mac.sel(c"setContentSize:"),Point{x:320.0,y:b.tall+extra})
+    frame(b.view,rect(0.0,extra,320.0,b.tall))
+    let x = (at.x+at.w*0.5-160.0).clamp(room.x+8.0,room.x+room.w-328.0)
+    let _ = Mac.position(b.panel,Mac.sel(c"setFrameOrigin:"),Point{x,y:at.y-b.tall-extra-6.0})
+    set(b.panel,c"makeKeyAndOrderFront:",0)
+}
+// The bar cat watches the pointer, blinks, naps when the big cat naps, types when it types and wears the same outfit.
+fn animate(old:Bar,g:Gpu,l:Life,a:Cat,cfg:[u64],rgb:u64,pointer:Point,open:bool,paused:bool,now:f64) -> Bar needs { Mac } {
+    let b = old
+    if now-old.drawn<0.07 { return b }
+    let dt = (now-old.drawn).min(0.3)
+    let at = icon_area(b)
+    let asleep = paused || a.kind==.Sleep
+    let dx = pointer.x-at.x-at.w*0.5
+    b.turn = near(old.turn,if asleep {0.0} else {(dx/500.0).clamp(-0.55,0.55)},9.0,dt)
+    b.nod = near(old.nod,if asleep {0.18} else {((at.y-pointer.y)/900.0).clamp(0.0,0.12)},9.0,dt)
+    b.joy = if open || inside(at,pointer) {1.0} else {0.0}
+    b.drawn = now
+    let s = bust(cfg[0],rgb,cfg[8]==1)
+    let blink = if asleep {1.0} else if unit(now/4.3)<0.035 {1.0} else {0.0}
+    // Steps small enough to look smooth at this size; nothing is redrawn between them.
+    let turn = (b.turn*16.0).round()
+    let nod = (b.nod*24.0).round()
+    let tilt = if l.mood==.Held {(l.swing*8.0).round()} else if l.mood==.Desk && l.quiet<0.4 {if l.paw==0 {-1.0} else {1.0}} else if b.joy>0.0 {(now*5.0).sin().round()} else {0.0}
+    let kind:u64 = if l.mood==.Held {1} else if a.kind==.Meow {2} else {0}
+    let key = (turn+20.0).to_u64()*1000000+(nod+20.0).to_u64()*10000+(tilt+30.0).to_u64()*100+(blink+2.0*b.joy).to_u64()*10+kind
+    let look = key*20+cfg[0]*2+cfg[8]
+    if look==b.key && cfg[0]!=8 { return b }
+    b.key = look
+    s.q.turn = turn/16.0
+    s.q.nod = nod/24.0
+    s.q.tilt = tilt*0.11
+    s.q.blink = blink
+    s.q.happy = b.joy
+    s.q.mouth = if kind>0 {1.0} else {0.0}
+    s.q.ears = if kind==1 {-0.3} else {0.0}
+    s.clock = -100.0
+    set(b.icon,c"setImage:",portrait(g,s,22.0))
+    b
+}

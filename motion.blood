@@ -1,0 +1,325 @@
+namespace pawparazzi
+
+@derive(Copy, Eq)
+enum Action {
+    Idle, Walk, Run, Sit, Load, Lie, Sleep, Wake, Left, Right, Hop,
+    Dizzy, Purr, Stretch, Meow, Roll, Groom, Knead,
+    Dangle, Fall, Land, Type, Pat,
+    Pipe, Stroll, Sneak, Peek, Inspect, Tip, Spotted, Notes, Moonwalk
+}
+
+fn action(i:u64) -> Action {
+    let list = [Action.Idle, .Walk, .Run, .Sit, .Load, .Lie, .Sleep, .Wake, .Left, .Right, .Hop,
+                .Dizzy, .Purr, .Stretch, .Meow, .Roll, .Groom, .Knead,
+                .Dangle, .Fall, .Land, .Type, .Pat,
+                .Pipe, .Stroll, .Sneak, .Peek, .Inspect, .Tip, .Spotted, .Notes, .Moonwalk]
+    list[i % 32]
+}
+fn index(a:Action) -> u64 {
+    for i in 0..32 { if action(i)==a { return i } }
+    0
+}
+fn duration(a:Action) -> f64 {
+    match a {
+        .Walk => 0.72, .Run => 0.44, .Lie => 2.1, .Sleep => 3.6, .Wake => 2.8,
+        .Left | .Right => 0.42, .Hop => 0.52, .Dizzy => 3.6, .Purr => 2.6,
+        .Stretch => 2.8, .Meow => 1.1, .Roll => 0.64, .Groom => 2.2,
+        .Knead => 1.8, .Load => 3.2, .Sit | .Idle => 4.0,
+        .Dangle => 2.4, .Fall => 1.0, .Land => 0.55, .Type => 4.0, .Pat => 1.5,
+        .Pipe => 5.0, .Stroll | .Moonwalk => 0.9, .Sneak => 1.5, .Peek => 5.0, .Inspect => 3.6,
+        .Tip => 2.0, .Spotted => 0.9, .Notes => 4.0
+    }
+}
+
+fn tau() -> f64 { 6.283185307179586 }
+fn unit(x:f64) -> f64 { x - x.floor() }
+fn mix(a:f64,b:f64,t:f64) -> f64 { a+(b-a)*t }
+fn smooth(a:f64,b:f64,x:f64) -> f64 {
+    let t = ((x-a)/(b-a)).clamp(0.0,1.0)
+    t*t*(3.0-2.0*t)
+}
+fn sq(x:f64) -> f64 { x*x }
+fn pulse(x:f64) -> f64 { (-sq(x)).exp() }
+fn wrap(x:f64) -> f64 { (unit(x/tau()+0.5)-0.5)*tau() }
+
+@derive(Copy)
+struct V { x:f64, y:f64, z:f64 }
+fn v(x:f64,y:f64,z:f64) -> V { V{x,y,z} }
+fn blend(a:V,b:V,t:f64) -> V { v(mix(a.x,b.x,t),mix(a.y,b.y,t),mix(a.z,b.z,t)) }
+
+@derive(Copy)
+struct Pose {
+    chest:V, hip:V, waist:V, neck:V,
+    paws:[V;4],
+    rise:f64=0.0, tilt:f64=0.0, turn:f64=0.0, spin:f64=0.0,
+    nod:f64=0.0, roll:f64=0.0, flop:f64=0.0, tuck:f64=0.0,
+    swing:f64=0.0, hang:f64=0.35, shades:f64=0.0, brim:f64=0.0,
+    lift:f64=0.88, sway:f64=0.0, trail:f64=0.0, curl:f64=0.0,
+    blink:f64=0.0, happy:f64=0.0, mouth:f64=0.0, ears:f64=0.0,
+    rest:f64=0.0, sleep:f64=0.0, stretch:f64=0.0
+}
+fn standing() -> Pose {
+    Pose{ chest:v(0.0,0.38,0.17), hip:v(0.0,0.375,-0.23), waist:v(0.0,0.355,-0.03),
+        neck:v(0.0,0.235,0.085), paws:[v(-0.10,0.069,0.19),v(0.10,0.069,0.19),
+        v(-0.11,0.069,-0.22),v(0.11,0.069,-0.22)] }
+}
+fn interpolate(a:Pose,b:Pose,t:f64) -> Pose {
+    let q = a
+    for i in 0..4 { q.paws[i] = blend(a.paws[i],b.paws[i],t) }
+    q.chest = blend(a.chest,b.chest,t)
+    q.hip = blend(a.hip,b.hip,t)
+    q.waist = blend(a.waist,b.waist,t)
+    q.neck = blend(a.neck,b.neck,t)
+    q.rise = mix(a.rise,b.rise,t)
+    q.tilt = mix(a.tilt,b.tilt,t)
+    q.turn = mix(a.turn,b.turn,t)
+    q.spin = mix(a.spin,b.spin,t)
+    q.lift = mix(a.lift,b.lift,t)
+    q.sway = mix(a.sway,b.sway,t)
+    q.trail = mix(a.trail,b.trail,t)
+    q.curl = mix(a.curl,b.curl,t)
+    q.blink = mix(a.blink,b.blink,t)
+    q.happy = mix(a.happy,b.happy,t)
+    q.mouth = mix(a.mouth,b.mouth,t)
+    q.ears = mix(a.ears,b.ears,t)
+    q.rest = mix(a.rest,b.rest,t)
+    q.sleep = mix(a.sleep,b.sleep,t)
+    q.nod = mix(a.nod,b.nod,t)
+    q.roll = mix(a.roll,b.roll,t)
+    q.flop = mix(a.flop,b.flop,t)
+    q.tuck = mix(a.tuck,b.tuck,t)
+    q.swing = mix(a.swing,b.swing,t)
+    q.hang = mix(a.hang,b.hang,t)
+    q.shades = mix(a.shades,b.shades,t)
+    q.brim = mix(a.brim,b.brim,t)
+    q.stretch = mix(a.stretch,b.stretch,t)
+    q
+}
+fn sit(p:f64) -> Pose {
+    let q = standing()
+    let a = p*tau()
+    q.rest = 1.0
+    q.chest = v(0.0,0.42+0.012*(2.0*a).sin(),0.03)
+    q.hip = v(0.0,0.16,-0.07)
+    q.waist = v(0.0,0.29,-0.03)
+    q.neck = v(0.0,0.235,0.025)
+    q.turn = 0.08*a.sin()
+    q.blink = pulse((p-0.52)/0.024)
+    q.lift = 0.0
+    q.curl = 1.0
+    q.sway = 0.12*a.sin()
+    q.paws = [v(-0.078,0.068,0.145),v(0.078,0.068,0.145),v(-0.145,0.068,-0.03),v(0.145,0.068,-0.03)]
+    q
+}
+fn nap(p:f64) -> Pose {
+    let q = sit(0.0)
+    let b = (p*tau()).sin()
+    q.sleep = 1.0
+    q.blink = 1.0
+    q.chest = v(0.0,0.165+b*0.014,0.14)
+    q.waist = v(0.0,0.195+b*0.018,-0.05)
+    q.hip = v(0.0,0.165+b*0.015,-0.22)
+    q.neck = v(0.0,0.035+b*0.006,0.135)
+    q.nod = 0.10
+    q.ears = -0.18+0.26*pulse((p-0.71)/0.035)
+    q.turn = 0.12
+    q.tilt = 0.09+b*0.025
+    q
+}
+
+// A support paw moves backwards linearly. Its return stroke lifts and folds.
+fn gait(p:f64,running:bool) -> Pose {
+    let q = standing()
+    let a = tau()*p
+    let reach = if running { a.cos() } else { (2.0*a-0.38).cos() }
+    q.stretch = reach
+    if running {
+        q.rise = 0.115*sq((a-0.12).cos().max(0.0))
+        q.chest = v(0.0,0.31-0.068*a.sin(),0.20+0.084*reach)
+        q.waist = v(0.0,0.343-0.096*(a-0.19).cos(),-0.02)
+        q.hip = v(0.0,0.32+0.071*a.sin(),-0.21-0.078*reach)
+        q.neck = v(0.0,0.174+0.035*(a-0.6).sin(),0.15)
+        q.ears = -0.29+0.20*(a-1.1).sin()
+        q.trail = 0.57
+        q.lift = 0.64-0.24*(a-0.66).sin()
+    } else {
+        let push = (2.0*a-0.8).sin()
+        q.chest = v(-0.039*a.cos(),0.355+0.042*push,0.167+0.036*reach)
+        q.hip = v(0.042*(a+0.42).cos(),0.35+0.036*(2.0*a+0.9).sin(),-0.18-0.035*reach)
+        q.waist = v(0.028*a.sin(),0.349-0.045*reach,-0.014)
+        q.neck = v(0.0,0.203-0.019*push,0.10-0.013*reach)
+        q.tilt = -0.056*a.sin()
+        q.ears = 0.16*(2.0*a-1.68).sin()
+        q.lift = 0.94+0.054*(a-0.6).sin()
+    }
+    q.sway = 0.22*a.sin()
+    for i in 0..4 {
+        let side = if i%2 == 0 { -1.0 } else { 1.0 }
+        let front = i < 2
+        let offset = if running { side*0.04 + (if front { 0.0 } else { 0.5 }) }
+            else { (if front { 0.0 } else { 0.12 }) + (if side > 0.0 { 0.5 } else { 0.0 }) }
+        let t = unit(p+offset)
+        let stance = if running { 0.41 } else { 0.56 }
+        let swing = ((t-stance)/(1.0-stance)).max(0.0)
+        let z = if t < stance { 1.0-2.0*t/stance } else if running { 2.0*smooth(0.12,0.78,swing)-1.0 } else { 2.0*smooth(0.08,0.90,swing)-1.0 }
+        let tuck = sq((swing*tau()*0.5).sin())
+        let base = if front { 0.20 } else if running { -0.216 } else { -0.195 }
+        q.paws[i] = v(side*0.105*(1.0-0.21*tuck),0.069+0.164*tuck,base+z*(if running { 0.345 } else { 0.212 }))
+    }
+    q
+}
+fn bow(p:f64) -> Pose {
+    let q = standing()
+    let d = 0.8+0.2*(p*tau()).sin()
+    q.chest = v(0.0,0.26-0.115*d,0.21)
+    q.waist = v(0.0,0.26,-0.02)
+    q.hip = v(0.0,0.42,-0.25)
+    q.neck = v(0.0,0.17,0.12)
+    q.nod = -0.12*d
+    q.ears = 0.18
+    q.paws[0].z = 0.22+0.27*d
+    q.paws[1].z = q.paws[0].z
+    q.sway = 0.22*(2.0*tau()*p).sin()
+    q
+}
+// Rear back with the paw out wide, slap it down, then recover.
+fn swat(base:Pose,kind:Action,p:f64) -> Pose {
+    let q = base
+    let wind = smooth(0.0,0.24,p)*(1.0-smooth(0.30,0.44,p))
+    let slap = smooth(0.30,0.44,p)*(1.0-smooth(0.62,1.0,p))
+    let lean = if kind==.Hop {0.0} else if kind==.Left {1.0} else {-1.0}
+    if kind==.Hop { q.rise = wind*0.15 }
+    q.chest.y += 0.07*wind-0.075*slap
+    q.chest.z += 0.05*slap-0.05*wind
+    q.chest.x += 0.035*lean*wind
+    q.neck.y -= 0.045*slap
+    q.nod = 0.18*slap-0.12*wind
+    q.tilt += lean*(0.13*slap-0.17*wind)
+    q.ears = 0.4*wind
+    for i in 0..2 {
+        if kind==.Hop || (kind==.Left)==(i==0) {
+            let side = if i==0 {-1.0} else {1.0}
+            let rest = q.paws[i]
+            q.paws[i] = blend(q.paws[i],v(side*0.33,q.chest.y+0.09,0.24),wind)
+            q.paws[i] = blend(q.paws[i],v(rest.x*0.8,0.069,rest.z+0.15),slap)
+        }
+    }
+    q
+}
+fn pose(kind:Action,p:f64) -> Pose {
+    let a = tau()*p
+    let q = standing()
+    match kind {
+        .Walk => { return gait(p,false) }
+        .Run => { return gait(p,true) }
+        .Idle => {
+            q.chest.y += (2.0*a).sin()*0.011
+            q.turn = a.sin()*0.08
+            q.ears = 0.32*smooth(0.72,1.0,(3.0*a).sin())
+            q.sway = 0.22*a.sin()
+            q.blink = pulse((p-0.38)/0.024)+pulse((p-0.78)/0.022)
+        }
+        .Sleep => { return nap(p) }
+        .Dangle => { return dangle(p) }
+        .Fall => {
+            q = standing()
+            q.hang = 0.33
+            q.ears = -0.4
+            q.trail = 0.5
+            q.paws = [v(-0.14,0.13,0.26),v(0.14,0.13,0.26),v(-0.15,0.13,-0.28),v(0.15,0.13,-0.28)]
+            return q
+        }
+        .Land => { return land(p) }
+        .Type => { return typing(p) }
+        .Pat => {
+            q = sit(0.0)
+            q.happy = 1.0
+            q.nod = -0.12+0.05*(a*2.0).sin()
+            q.tilt = 0.16*(a*1.5).sin()
+            q.ears = -0.3
+            return q
+        }
+        .Pipe | .Stroll | .Sneak | .Peek | .Inspect | .Tip | .Spotted | .Notes | .Moonwalk => { return secret(kind,p) }
+        .Lie => {
+            q = interpolate(sit(0.0),nap(0.0),smooth(0.08,0.82,p))
+            q.neck.y += 0.075*(tau()*0.5*smooth(0.1,0.97,p)).sin()
+            q.blink = smooth(0.48,0.86,p)
+        }
+        .Wake => {
+            q = interpolate(nap(0.0),standing(),smooth(0.0,0.38,p))
+            q = interpolate(q,bow(0.25),pulse((p-0.48)/0.15))
+            q.mouth = 0.6*pulse((p-0.45)/0.11)
+            q.tilt += 0.09*pulse((p-0.8)/0.1)*(a*6.0).sin()
+        }
+        .Sit | .Load | .Groom | .Knead => {
+            q = sit(p)
+            if kind == .Groom {
+                let wipe = (a*3.0).sin()
+                q.tilt = 0.18+0.08*wipe
+                q.turn = -0.24
+                q.happy = 1.0
+                q.paws[0] = v(-0.19,0.53+0.105*wipe,0.27-0.04*wipe)
+            }
+            if kind == .Knead {
+                let press = (a*2.0).sin()
+                q.happy = 1.0
+                q.chest = v(0.035*press,0.32+0.024*(4.0*a).sin(),0.16)
+                q.tilt = 0.08*press
+                for i in 0..2 {
+                    let h = (if i == 0 { press } else { -press }).max(0.0)
+                    q.paws[i].y += h*0.11
+                    q.paws[i].z = 0.31+0.055*h
+                }
+            }
+        }
+        .Stretch => { return bow(p) }
+        .Meow => {
+            let m = smooth(0.035,0.19,p)*(1.0-smooth(0.33,0.65,p))
+            q.mouth = m*(0.85+0.15*(2.0*a).sin())
+            q.happy = m
+            q.ears = 0.22*m
+            q.nod = -0.22*m
+            q.tilt = 0.16*(a*0.5).sin()
+            q.neck.y += m*0.04
+        }
+        .Left | .Right | .Hop => { return swat(q,kind,p) }
+        .Roll => {
+            // Tucked into a ball, nose to belly.
+            q = sit(0.0)
+            q.roll = a
+            q.chest = v(0.0,0.31,0.05)
+            q.waist = v(0.0,0.27,-0.03)
+            q.hip = v(0.0,0.22,-0.05)
+            q.neck = v(0.0,0.08,0.07)
+            q.nod = 0.25
+            q.blink = 0.0
+            q.paws = [v(-0.08,0.14,0.15),v(0.08,0.14,0.15),v(-0.10,0.09,0.09),v(0.10,0.09,0.09)]
+            q.sleep = 0.9
+            q.tuck = 1.0
+            q.rise = 0.10
+            q.ears = -0.9
+        }
+        .Purr => {
+            q = gait(unit(p*4.0),false)
+            q.spin = a
+            q.happy = 1.0
+            q.tilt = 0.1*(a*2.0).sin()
+        }
+        .Dizzy => {
+            // Two fast turns, a wobble, then flat on its back with the paws in the air.
+            q.spin = 2.0*tau()*smooth(0.0,0.42,p)
+            q.tilt = 0.16*(a*5.0).sin()*smooth(0.05,0.3,p)*(1.0-smooth(0.40,0.48,p))
+            let fall = smooth(0.40,0.52,p)*(1.0-smooth(0.82,0.96,p))
+            q.flop = -2.45*fall
+            q.rise = 0.10*pulse((p-0.46)/0.04)-0.02*fall
+            q.trail = 0.7*fall
+            q.spin += 1.05*fall
+            q.neck = blend(q.neck,v(0.0,0.10,0.21),fall)
+            for i in 0..4 {
+                let kick = 0.045*(a*7.0+i.to_f64()*1.7).sin()
+                q.paws[i] = blend(q.paws[i],v(q.paws[i].x*1.25,0.03+kick,q.paws[i].z*0.8),fall)
+            }
+        }
+    }
+    q
+}

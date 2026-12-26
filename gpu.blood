@@ -1,0 +1,80 @@
+namespace pawparazzi
+
+@derive(Copy)
+struct Gpu { device:u64, queue:u64, cat:u64, toy:u64, badge:u64 }
+@derive(Copy)
+struct Frame { drawable:u64, buffer:u64, pen:u64 }
+
+fn pipeline(device:u64,library:u64,name:std.ffi.CStr,format:u64) -> u64 needs { Mac } {
+    let d = get(Mac.cls(c"MTLRenderPipelineDescriptor"),c"new")
+    set(d,c"setVertexFunction:",Mac.arg(library,Mac.sel(c"newFunctionWithName:"),ns(c"corner")))
+    set(d,c"setFragmentFunction:",Mac.arg(library,Mac.sel(c"newFunctionWithName:"),ns(name)))
+    let a = Mac.arg(get(d,c"colorAttachments"),Mac.sel(c"objectAtIndexedSubscript:"),0)
+    set(a,c"setPixelFormat:",format)
+    set(a,c"setBlendingEnabled:",1)
+    set(a,c"setSourceRGBBlendFactor:",1)
+    set(a,c"setSourceAlphaBlendFactor:",1)
+    set(a,c"setDestinationRGBBlendFactor:",5)
+    set(a,c"setDestinationAlphaBlendFactor:",5)
+    let p = Mac.pair(device,Mac.sel(c"newRenderPipelineStateWithDescriptor:error:"),d,0)
+    assert p!=0
+    p
+}
+fn gpu() -> Gpu needs { Mac } {
+    let device = Mac.device()
+    assert device!=0
+    let source = Mac.triple(Mac.cls(c"NSString"),Mac.sel(c"stringWithContentsOfFile:encoding:error:"),resource(ns(c"cat.metal")),4,0)
+    assert source!=0
+    let library = Mac.triple(device,Mac.sel(c"newLibraryWithSource:options:error:"),source,0,0)
+    assert library!=0
+    Gpu{device,queue:get(device,c"newCommandQueue"),cat:pipeline(device,library,c"cat",80),toy:pipeline(device,library,c"toy",80),badge:pipeline(device,library,c"cat",70)}
+}
+// A see-through Metal layer filling its own view.
+fn surface(g:Gpu,parent:u64,r:Rect) -> u64 needs { Mac } {
+    let layer = get(get(Mac.cls(c"CAMetalLayer"),c"layer"),c"retain")
+    set(layer,c"setDevice:",g.device)
+    set(layer,c"setPixelFormat:",80)
+    set(layer,c"setOpaque:",0)
+    let w = Mac.place(alloc(c"NSView"),Mac.sel(c"initWithFrame:"),r)
+    set(w,c"setLayer:",layer)
+    set(w,c"setWantsLayer:",1)
+    add(parent,w)
+    layer
+}
+fn fit(layer:u64,w:f64,h:f64,scale:f64) needs { Mac } {
+    let _ = Mac.scalar(layer,Mac.sel(c"setContentsScale:"),scale)
+    let _ = Mac.position(layer,Mac.sel(c"setDrawableSize:"),Point{x:w*scale,y:h*scale})
+}
+fn begin(g:Gpu,layer:u64,paper:Rect) -> Frame needs { Mac } {
+    let drawable = get(layer,c"nextDrawable")
+    if drawable==0 { return Frame{drawable:0,buffer:0,pen:0} }
+    let f = pass(g,get(drawable,c"texture"),paper)
+    f.drawable = drawable
+    f
+}
+fn pass(g:Gpu,texture:u64,paper:Rect) -> Frame needs { Mac } {
+    let plan = get(Mac.cls(c"MTLRenderPassDescriptor"),c"renderPassDescriptor")
+    let a = Mac.arg(get(plan,c"colorAttachments"),Mac.sel(c"objectAtIndexedSubscript:"),0)
+    set(a,c"setTexture:",texture)
+    set(a,c"setLoadAction:",2)
+    set(a,c"setStoreAction:",1)
+    let _ = Mac.place(a,Mac.sel(c"setClearColor:"),paper)
+    let buffer = get(g.queue,c"commandBuffer")
+    Frame{drawable:0,buffer,pen:Mac.arg(buffer,Mac.sel(c"renderCommandEncoderWithDescriptor:"),plan)}
+}
+// Draws one quad. `clip` is its centre and half size in the target; `span` is the slice of scene it shows.
+fn stamp(f:Frame,state:u64,mut u:[f32],clip:Rect,span:Rect) needs { Mac } {
+    if f.pen==0 { return }
+    put(mut u,0,clip.x,clip.y,clip.w,clip.h)
+    put(mut u,1,span.x,span.y,span.w,span.h)
+    set(f.pen,c"setRenderPipelineState:",state)
+    let _ = Mac.floats(f.pen,Mac.sel(c"setVertexBytes:length:atIndex:"),u,1024,0)
+    let _ = Mac.floats(f.pen,Mac.sel(c"setFragmentBytes:length:atIndex:"),u,1024,0)
+    let _ = Mac.triple(f.pen,Mac.sel(c"drawPrimitives:vertexStart:vertexCount:"),4,0,4)
+}
+fn finish(f:Frame) needs { Mac } {
+    if f.drawable==0 { return }
+    let _ = get(f.pen,c"endEncoding")
+    set(f.buffer,c"presentDrawable:",f.drawable)
+    let _ = get(f.buffer,c"commit")
+}

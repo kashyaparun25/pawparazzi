@@ -1,0 +1,55 @@
+namespace pawparazzi
+
+// Finds where text is being typed. It asks only for the caret's position on screen, never for the text or the keys.
+fn caret(size:f64) -> Rect needs { Mac } {
+    let none = rect(0.0,0.0,0.0,0.0)
+    let front = get(get(Mac.cls(c"NSWorkspace"),c"sharedWorkspace"),c"frontmostApplication")
+    if front==0 { return none }
+    let pid = get(front,c"processIdentifier")%0x100000000
+    let tall = Mac.area(get(get(Mac.cls(c"NSScreen"),c"screens"),c"firstObject"),Mac.sel(c"frame")).h
+    let r = none
+    if Mac.trusted()!=0 {
+        let app = Mac.app(pid.to_i32())
+        // A busy app must not freeze the cat.
+        let _ = Mac.patience(app,0.03)
+        let field = Slot{v:0}
+        if Mac.attribute(app,ns(c"AXFocusedUIElement"),mut field)==0 && field.v!=0 {
+            let _ = Mac.patience(field.v,0.03)
+            let range = Slot{v:0}
+            let box = Slot{v:0}
+            if Mac.attribute(field.v,ns(c"AXSelectedTextRange"),mut range)==0 && range.v!=0 {
+                if Mac.measure(field.v,ns(c"AXBoundsForRange"),range.v,mut box)==0 && box.v!=0 {
+                    let _ = Mac.unpack(box.v,3,mut r)
+                    Mac.release(box.v)
+                }
+                Mac.release(range.v)
+            }
+            Mac.release(field.v)
+        }
+        Mac.release(app)
+        if r.h>2.0 && r.h<200.0 { return rect(r.x+r.w,tall-r.y-r.h,1.0,r.h) }
+    }
+    // No caret to be had: perch by the window being typed in.
+    let list = Mac.windows(17,0)
+    if list==0 { return none }
+    let found = none
+    for i in 0..get(list,c"count") {
+        let w = Mac.arg(list,Mac.sel(c"objectAtIndex:"),i)
+        let owner = get(Mac.arg(w,Mac.sel(c"objectForKey:"),ns(c"kCGWindowOwnerPID")),c"integerValue")
+        let layer = get(Mac.arg(w,Mac.sel(c"objectForKey:"),ns(c"kCGWindowLayer")),c"integerValue")
+        if owner==pid && layer==0 {
+            let b = none
+            let _ = Mac.bounds(Mac.arg(w,Mac.sel(c"objectForKey:"),ns(c"kCGWindowBounds")),mut b)
+            if b.w>200.0 && b.h>150.0 { found = rect(b.x+b.w-size*1.95,tall-b.y,1.0,1.0)
+                break
+            }
+        }
+    }
+    Mac.release(list)
+    found
+}
+// Shows the system's own permission prompt. Only the person at the Mac can say yes.
+fn ask_for_caret() needs { Mac } {
+    let yes = Mac.arg(Mac.cls(c"NSNumber"),Mac.sel(c"numberWithBool:"),1)
+    let _ = Mac.ask(Mac.pair(Mac.cls(c"NSDictionary"),Mac.sel(c"dictionaryWithObject:forKey:"),yes,ns(c"AXTrustedCheckOptionPrompt")))
+}

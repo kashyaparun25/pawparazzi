@@ -1,0 +1,140 @@
+namespace pawparazzi
+
+fn channel(x:u64) -> f64 { (x%256).to_f64()/255.0 }
+fn coat(id:u64) -> u64 {
+    let colors:[u64;8] = [0x0a0a0d,0xe58e3e,0xfaf4e8,0xf3e8d6,0x18191f,0x7f8b9c,0xc6ccd5,0xf8f7f4]
+    colors[id%8]
+}
+fn eyes(id:u64) -> u64 {
+    let colors:[u64;9] = [0xefb52f,0x3a2415,0x3a281c,0x4598f2,0x5ec968,0xeba63a,0x69c273,0x42b8c4,0xefb52f]
+    colors[id%9]
+}
+fn put(mut u:[f32],i:u64,a:f64,b:f64,c:f64,d:f64) {
+    u[i*4] = a.to_f32()
+    u[i*4+1] = b.to_f32()
+    u[i*4+2] = c.to_f32()
+    u[i*4+3] = d.to_f32()
+}
+fn dye(mut u:[f32],i:u64,rgb:u64,w:f64) { put(mut u,i,channel(rgb/65536),channel(rgb/256),channel(rgb),w) }
+
+fn plus(a:V,b:V) -> V { v(a.x+b.x,a.y+b.y,a.z+b.z) }
+fn minus(a:V,b:V) -> V { v(a.x-b.x,a.y-b.y,a.z-b.z) }
+fn times(a:V,k:f64) -> V { v(a.x*k,a.y*k,a.z*k) }
+fn dot(a:V,b:V) -> f64 { a.x*b.x+a.y*b.y+a.z*b.z }
+fn size_of(a:V) -> f64 { dot(a,a).sqrt() }
+
+// Cat space to the floor it stands on: tumble, flop on its side, then face the heading.
+fn place(q:Pose,yaw:f64,p:V) -> V {
+    let y = p.y-0.27
+    let a = v(p.x,0.27+y*q.roll.cos()-p.z*q.roll.sin(),y*q.roll.sin()+p.z*q.roll.cos())
+    let h = a.y-0.27
+    let b = v(a.x*q.flop.cos()-h*q.flop.sin(),0.27+a.x*q.flop.sin()+h*q.flop.cos(),a.z)
+    let t = yaw+q.spin
+    let x = b.x*t.cos()+b.z*t.sin()
+    let u = b.y-q.hang
+    v(x*q.swing.cos()-u*q.swing.sin(),q.hang+x*q.swing.sin()+u*q.swing.cos()+q.rise,b.z*t.cos()-b.x*t.sin())
+}
+// The camera looks down on the floor by about fourteen degrees.
+fn view_of(p:V) -> V { v(p.x,p.y*0.969-p.z*0.247,p.y*0.247+p.z*0.969) }
+
+fn tail_curve(q:Pose,yaw:f64,t:f64) -> V {
+    let up = v(0.13*t*yaw.cos()+q.sway*0.42*t*(t*2.1).sin(),
+        q.hip.y+0.03+q.lift*0.60*t.pow(1.25)*(1.0-q.trail),
+        q.hip.z-0.09-0.10*t-0.27*(t*2.4).sin()-0.42*q.trail*t)
+    let floor = v((0.72-0.36*q.sleep)*(t*1.75).sin(),0.052+0.06*t*t*(1.0+q.sway),
+        q.hip.z-0.06*(1.0-t)+0.52*q.sleep*t+0.10*t)
+    let w = 0.3+2.3*t
+    let round = v(0.09*t,0.27-0.25*w.sin(),-0.25*w.cos())
+    blend(blend(up,floor,q.curl),round,q.tuck)
+}
+fn tail_rest(q:Pose,yaw:f64) -> [V;9] {
+    let list = [q.hip;9]
+    for i in 0..9 { list[i] = place(q,yaw,tail_curve(q,yaw,i.to_f64()/8.0)) }
+    list
+}
+// Two bones of fixed length. The knee goes wherever they still meet.
+fn knee(root:V,paw:V,bone:f64,bend:f64) -> V {
+    let d = minus(paw,root)
+    let l = size_of(d).max(0.001)
+    let axis = times(d,1.0/l)
+    let side = minus(v(0.0,0.0,bend),times(axis,bend*axis.z))
+    let out = (sq(bone)-sq(l*0.5)).max(0.0).sqrt()
+    plus(blend(root,paw,0.5),times(side,out/size_of(side).max(0.001)))
+}
+fn bone(mut u:[f32],i:u64,a:V,ra:f64,b:V,rb:f64) {
+    let p = view_of(a)
+    let q = view_of(b)
+    put(mut u,14+i*2,p.x,p.y,p.z,ra)
+    put(mut u,15+i*2,q.x,q.y,q.z,rb)
+}
+
+struct Scene { q:Pose, tail:[V;9], yaw:f64, coat:u64, rgb:u64, kind:Action, p:f64, bones:bool, agent:bool=false, puff:f64=1.0, clock:f64=0.0, beat:f64=9.0, edge:f64=0.0, side:f64=0.0 }
+
+fn skeleton(mut u:[f32],s:Scene) {
+    let q = s.q
+    let yaw = s.yaw
+    let id = s.coat
+    let dizzy = s.kind==.Dizzy && s.p>0.42 && s.p<0.90
+    dye(mut u,2,s.rgb,id.to_f64())
+    dye(mut u,3,eyes(id),q.blink.clamp(0.0,1.0))
+    put(mut u,4,q.happy,if dizzy {1.0+s.p*7.0} else {0.0},q.mouth,if s.kind==.Load {s.p*3.0} else {-1.0})
+    put(mut u,5,index(s.kind).to_f64(),s.p,if s.bones {1.0} else {0.0},0.0)
+
+    // Head: nod, look around, tilt, then ride along with the body.
+    let neck = plus(q.chest,q.neck)
+    let o = place(q,yaw,neck)
+    let axes = [v(1.0,0.0,0.0),v(0.0,1.0,0.0),v(0.0,0.0,1.0)]
+    for i in 0..3 {
+        let a = axes[i]
+        let b = v(a.x*q.tilt.cos()-a.y*q.tilt.sin(),a.x*q.tilt.sin()+a.y*q.tilt.cos(),a.z)
+        let c = v(b.x,b.y*q.nod.cos()-b.z*q.nod.sin(),b.y*q.nod.sin()+b.z*q.nod.cos())
+        let d = v(c.x*q.turn.cos()+c.z*q.turn.sin(),c.y,c.z*q.turn.cos()-c.x*q.turn.sin())
+        let r = view_of(minus(place(q,yaw,plus(neck,d)),o))
+        put(mut u,7+i,r.x,r.y,r.z,q.ears)
+        let w = view_of(minus(place(q,yaw,a),place(q,yaw,v(0.0,0.0,0.0))))
+        put(mut u,10+i,w.x,w.y,w.z,0.0)
+    }
+    let h = view_of(o)
+    put(mut u,6,h.x,h.y,h.z,1.06-0.05*q.sleep)
+
+    let floor = view_of(place(q,yaw,v(0.0,0.0,0.0)))
+    put(mut u,13,floor.x,floor.y,floor.z,if s.agent {1.0} else {0.0})
+    put(mut u,54,q.shades.clamp(0.0,1.0),s.clock,s.puff,s.beat)
+    put(mut u,55,q.brim,s.edge,s.side,0.0)
+    let chest = place(q,yaw,q.chest)
+    let waist = place(q,yaw,q.waist)
+    let hip = place(q,yaw,q.hip)
+    let thin = 0.012*q.stretch
+    bone(mut u,0,hip,0.168+0.074*q.rest-thin,waist,0.153+0.034*q.rest+0.012*q.sleep-thin)
+    bone(mut u,1,waist,0.153+0.034*q.rest+0.012*q.sleep-thin,chest,0.163-0.012*q.rest+0.018*q.sleep)
+    bone(mut u,2,chest,0.163-0.012*q.rest+0.018*q.sleep,place(q,yaw,plus(q.chest,times(q.neck,0.75))),0.150-0.010*q.rest)
+    for i in 0..4 {
+        let side = if i%2==0 {-1.0} else {1.0}
+        let front = i<2
+        let root = if front {plus(q.chest,v(side*0.082,-0.055,0.025))} else {plus(q.hip,v(side*(0.098+0.045*q.rest*(1.0-q.tuck)),-0.02,0.0))}
+        let mid = knee(root,q.paws[i],if front {0.138} else {0.150},if front {-1.0} else {1.0})
+        let a = place(q,yaw,root)
+        let b = place(q,yaw,mid)
+        bone(mut u,3+i*2,a,if front {0.088} else {0.112},b,if front {0.070} else {0.084})
+        bone(mut u,4+i*2,b,if front {0.068} else {0.074},place(q,yaw,q.paws[i]),0.076)
+    }
+    if s.agent {
+        // The trench coat hangs from the shoulders when he is upright and lies along the back when he is not.
+        let up = smooth(0.06,0.18,q.chest.y-q.hip.y)
+        let hem = blend(v(q.hip.x,q.hip.y-0.01,q.hip.z-0.07),v(q.hip.x*1.3,(q.hip.y-0.115).max(0.045),q.hip.z*0.7),up)
+        bone(mut u,19,place(q,yaw,plus(q.chest,v(0.0,0.02,0.0))),mix(0.205,0.178,up),place(q,yaw,hem),mix(0.225,0.232+0.03*q.rest,up))
+    }
+    for i in 0..8 {
+        let t = i.to_f64()/8.0
+        bone(mut u,11+i,s.tail[i],0.056-0.022*t,s.tail[i+1],0.056-0.022*(t+0.125))
+    }
+}
+
+test "legs keep their bone length and reach the paw" {
+    let root = v(0.1,0.35,0.0)
+    let paw = v(0.1,0.07,0.05)
+    let k = knee(root,paw,0.16,1.0)
+    assert (size_of(minus(k,root))-0.16).abs()<0.0001
+    assert (size_of(minus(k,paw))-0.16).abs()<0.0001
+    assert k.z>0.03
+}

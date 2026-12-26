@@ -1,0 +1,171 @@
+namespace pawparazzi
+@derive(Copy)
+struct Cat {
+    x:f64,y:f64,q:Pose,from:Pose,
+    vx:f64=0.0,vy:f64=0.0,yaw:f64=0.0,
+    omega:f64=0.0,lag:f64=0.0,lag_speed:f64=0.0,bank:f64=0.0,
+    stride:f64=0.0,run:f64=0.0,still:f64=0.0,elapsed:f64=0.0,
+    kind:Action=Action.Idle,hold:f64=0.0,phase:f64=0.0,
+    groom:bool=false,seated:bool=false,shake:f64=0.0,
+    dip:f64=0.0,dip_speed:f64=0.0,
+    tail:[V;9]=[V{x:0.0,y:0.3,z:-0.3};9],swing:[V;9]=[V{x:0.0,y:0.0,z:0.0};9]
+}
+fn idle(t:f64,groom:bool) -> Action {
+    if t<3.5 { .Idle } else if t<5.5 || (t>=7.7 && t<9.7) { .Sit }
+    else if t<7.7 { if groom { .Groom } else { .Knead } }
+    else if t<11.8 { .Lie } else { .Sleep }
+}
+fn step(cat:Cat,target:Point,size:f64,dt:f64,trigger:u64,seated:bool) -> Cat {
+    let a = cat
+    let dx = a.x-target.x
+    let dy = a.y-target.y
+    let decay = (-24.0*dt).exp()
+    let ux = a.vx+24.0*dx
+    let uy = a.vy+24.0*dy
+    a.x = target.x+(dx+dt*ux)*decay
+    a.y = target.y+(dy+dt*uy)*decay
+    a.vx = (a.vx-24.0*dt*ux)*decay
+    a.vy = (a.vy-24.0*dt*uy)*decay
+    let dist = (sq(a.x-cat.x)+sq(a.y-cat.y)).sqrt()
+    let speed = dist/dt
+    let pace = speed/(size*0.535*0.424/0.56)
+    let moving = speed>7.0
+    a.still = if moving {0.0} else {a.still+dt}
+    if moving && cat.still>5.5 { a.groom = !cat.groom }
+    a.run = mix(a.run,smooth(2.55,5.8,pace),1.0-(-17.0*dt).exp())
+    a.stride = unit(a.stride+(dist/(mix(0.424/0.56,0.69/0.41,a.run)*size*0.535)).min(dt*4.8))
+    a.hold -= dt
+    a.shake = (a.shake-dt*4.0).max(0.0)
+    if cat.vx*a.vx+cat.vy*a.vy < -10000.0 { a.shake += 1.0 }
+    let next = idle(a.still,a.groom)
+    if moving { next = if pace>4.2 { .Run } else { .Walk } }
+    if moving && (cat.kind is .Sleep | .Lie) { next = .Wake
+        a.hold = 0.085
+    } else if a.hold>0.0 && !(moving && a.seated) { next = cat.kind }
+    if trigger<40 || (a.shake>2.2 && a.hold<=0.0) {
+        next = if trigger<40 { action(trigger) } else if pace>16.0 { .Dizzy } else { .Purr }
+        a.hold = duration(next)
+        a.seated = seated
+        a.shake = 0.0
+        if !seated { a.still = if next == .Sleep {12.0} else if next == .Sit {3.5} else {0.0} }
+    }
+    if a.seated && a.hold<=0.0 { a.seated = false }
+    if a.seated && moving { a.seated = false
+        a.hold = 0.0
+    }
+    a.elapsed += dt
+    if next!=cat.kind || trigger<40 {
+        a.elapsed = 0.0
+        a.from = cat.q
+        a.from.spin = wrap(a.from.spin)
+        a.from.roll = wrap(a.from.roll)
+    }
+    a.kind = next
+    let walking = next is .Walk | .Run
+    let angle = if moving && walking { a.vx.atan2(-a.vy) } else if walking {1.57} else if next == .Idle && a.still<1.1 {cat.yaw} else if next == .Idle {-0.64} else if a.seated || (next is .Sit | .Load | .Lie | .Sleep | .Groom | .Knead) {-0.38} else if next==.Stretch {-0.9} else {0.0}
+    let rate = mix(7.5,23.0,a.run)
+    a = face_to(a,angle,rate,dt)
+    a.bank = mix(a.bank,(-a.omega*0.04).clamp(-0.14,0.14),1.0-(-12.0*dt).exp())
+    a.lag_speed += (((-a.omega*0.18).clamp(-0.55,0.55)-a.lag)*65.0-9.0*a.lag_speed)*dt
+    a.lag += a.lag_speed*dt
+    a.phase = unit(a.elapsed/duration(next))
+    let q = pose(next,a.phase)
+    if walking && moving {
+        a.phase = a.stride
+        q = interpolate(gait(a.stride,false),gait(a.stride,true),a.run)
+        q.turn -= (0.35-0.21*a.run)*a.yaw.sin()
+        q.turn += (a.omega*0.028).clamp(-0.43,0.43)
+        q.tilt += a.bank
+        q.sway += a.lag
+    }
+    if a.seated {
+        if next == .Meow {
+            let m = q
+            q = sit(a.phase)
+            q.mouth = m.mouth
+            q.happy = m.happy
+            q.tilt = m.tilt
+            q.nod = m.nod
+        } else { q = swat(sit(0.0),next,a.phase) }
+    }
+    // Stopping short tips the weight forward; the legs soak it up and push back.
+    let slowed = (length(cat.vx,cat.vy)-length(a.vx,a.vy))/size
+    a.dip_speed += ((slowed*7.0).clamp(-1.2,2.4)-240.0*a.dip*dt-17.0*a.dip_speed*dt)*(if a.dip_speed.abs()<2.0 {1.0} else {0.5})
+    a.dip = (a.dip+a.dip_speed*dt).clamp(-0.05,0.09)
+    q.chest.y -= a.dip
+    q.hip.y += 0.25*a.dip
+    q.nod += 1.6*a.dip
+    let fade = if walking && (cat.kind is .Walk | .Run) {0.07} else if walking {0.10} else if next is .Sit | .Idle | .Groom | .Knead {0.34} else if next==.Left || next==.Right || next==.Hop {0.07} else {0.21}
+    a.q = interpolate(a.from,q,smooth(0.0,fade,a.elapsed))
+    let scale = size*0.535
+    a = swish(a,(a.x-cat.x)/scale,(a.y-cat.y)/scale,dt)
+    a
+}
+// Turns the short way round without overshooting.
+fn face_to(cat:Cat,angle:f64,rate:f64,dt:f64) -> Cat {
+    let a = cat
+    let diff = wrap(angle-a.yaw)
+    let angular = a.omega-rate*diff
+    let falloff = (-rate*dt).exp()
+    a.yaw = wrap(a.yaw+diff+(angular*dt-diff)*falloff)
+    a.omega = (a.omega-rate*angular*dt)*falloff
+    a
+}
+// Each tail joint springs towards the pose, looser near the tip, and lags behind when the cat moves.
+fn swish(cat:Cat,dx:f64,dy:f64,dt:f64) -> Cat {
+    let a = cat
+    let goal = tail_rest(a.q,a.yaw)
+    a.tail[0] = goal[0]
+    for i in 1..9 {
+        let t = i.to_f64()/8.0
+        let k = mix(30.0,12.0,t)
+        let pull = minus(goal[i],a.tail[i])
+        let speed = plus(a.swing[i],times(minus(times(pull,k*k),times(a.swing[i],1.15*k)),dt))
+        let p = plus(a.tail[i],times(speed,dt))
+        p.x -= dx*0.16*t
+        p.z += dy*0.10*t
+        // Bones do not stretch.
+        let along = minus(p,a.tail[i-1])
+        p = plus(a.tail[i-1],times(along,size_of(minus(goal[i],goal[i-1]))/size_of(along).max(0.0001)))
+        p.y = p.y.max(0.04)
+        a.swing[i] = speed
+        a.tail[i] = p
+    }
+    a
+}
+
+test "slow travel plants the supporting paw" {
+    let a = gait(0.1,false)
+    let b = gait(0.3,false)
+    assert (a.paws[0].z-b.paws[0].z-0.2*0.424/0.56).abs()<0.00001
+    assert a.paws[0].y==b.paws[0].y
+}
+test "cursor sprint reaches full extension and settles without overshoot" {
+    let a = Cat{x:0.0,y:0.0,q:standing(),from:standing()}
+    for i in 1..=60 {
+        a = step(a,Point{x:7.0*i.to_f64(),y:0.0},108.0,1.0/60.0,99,false)
+    }
+    assert a.kind==.Run
+    assert a.run>0.99
+    for i in 0..60 {
+        a = step(a,Point{x:420.0,y:0.0},108.0,1.0/60.0,99,false)
+        assert a.x<=420.001
+    }
+    assert a.kind==.Idle
+}
+test "rest includes both alternatives before sleep" {
+    assert idle(4.0,true)==.Sit
+    assert idle(6.0,true)==.Groom
+    assert idle(6.0,false)==.Knead
+    assert idle(10.0,false)==.Lie
+    assert idle(12.0,true)==.Sleep
+}
+test "tail trails a sprint, keeps its length and comes to rest on the pose" {
+    let a = Cat{x:0.0,y:0.0,q:standing(),from:standing()}
+    for i in 1..=60 { a = step(a,Point{x:9.0*i.to_f64(),y:0.0},108.0,1.0/60.0,99,false) }
+    let goal = tail_rest(a.q,a.yaw)
+    assert a.tail[8].x<goal[8].x
+    for i in 1..9 { assert (size_of(minus(a.tail[i],a.tail[i-1]))-size_of(minus(goal[i],goal[i-1]))).abs()<0.03 }
+    for i in 0..190 { a = step(a,Point{x:540.0,y:0.0},108.0,1.0/60.0,99,false) }
+    assert size_of(minus(a.tail[8],tail_rest(a.q,a.yaw)[8]))<0.08
+}

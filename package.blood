@@ -1,0 +1,11 @@
+Package {
+    name: "pawparazzi"
+    version: "1.0.0"
+    entry: "pawparazzi.main"
+    ffi: Ffi {
+        symbols: ["objc_*", "sel_registerName", "CG*", "CA*", "MTL*", "AX*", "CFRelease", "arc4random_uniform", "class_addMethod", "paw_*"]
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "CoreFoundation", "QuartzCore", "CoreGraphics", "Metal", "Foundation"] }
+        linux: Link { c_sources: ["desktop.c"], libs: ["glfw", "GL", "X11", "Xfixes", "m"] }
+        windows: Link { c_sources: ["desktop.c"], include_dirs: ["glfw/include"], lib_dirs: ["glfw/lib-vc2022"], libs: ["glfw3dll", "opengl32", "user32", "gdi32", "winmm"] }
+    }
+}

@@ -1,0 +1,443 @@
+namespace pawparazzi
+
+@derive(Copy, Eq)
+enum Mood { Follow, Held, Air, Stay, Desk, Agent }
+
+// What the hands and the screen are doing this frame.
+@derive(Copy)
+struct Hands {
+    at:Point, press:bool=false, down:bool=false, keys:u64=0,
+    caret:Point=Point{x:0.0,y:0.0}, caret_known:bool=false,
+    beside:bool=true, reach:bool=true, buddy:bool=true, agent:bool=false, luck:f64=0.5
+}
+@derive(Copy)
+struct Life {
+    mood:Mood=Mood.Follow,
+    old:Point=Point{x:0.0,y:0.0}, px:f64=0.0, py:f64=0.0, hover:f64=0.0, near:bool=false,
+    // Carrying: a pendulum on a slightly stretchy scruff.
+    held:f64=0.0, moved:f64=0.0, grip:Point=Point{x:0.0,y:0.0}, high:f64=0.0, vh:f64=0.0,
+    swing:f64=0.0, spin:f64=0.0, bob:f64=0.0, bob_speed:f64=0.0, rough:f64=0.0, vx:f64=0.0, vy:f64=0.0,
+    wait:f64=0.0, spot:Point=Point{x:0.0,y:0.0},
+    // Typing.
+    burst:f64=0.0, quiet:f64=99.0, taps:[f64;2]=[0.0,0.0], paw:u64=0,
+    // Agent.
+    agent:bool=false, puff:f64=1.0, part:Action=Action.Pipe, left:f64=0.0, goal:f64=0.0, turn:u64=0, side:f64=1.0, calm:f64=0.0
+}
+struct World { life:Life, cat:Cat }
+
+fn body_hit(a:Cat,size:f64,p:Point) -> bool {
+    let tall = a.q.chest.y>0.43 && a.q.hip.y>0.2
+    let up = a.q.rise*0.518*size
+    let cy = a.y+up+(if tall {0.09} else {0.0})*size
+    sq((p.x-a.x)/(0.21*size))+sq((p.y-cy)/((if tall {0.31} else {0.22})*size))<1.0
+}
+// How much of the cat the edge of the screen hides: the line, and which side of it shows.
+fn screen_edge(l:Life,a:Cat,size:f64,room:Rect) -> Point {
+    if l.mood!=.Agent { return Point{x:0.0,y:0.0} }
+    let left = a.x-room.x<room.w*0.5
+    Point{x:((if left {room.x} else {room.x+room.w})-a.x)/(size*0.535),y:if left {1.0} else {-1.0}}
+}
+fn speed_of(l:Life) -> f64 { length(l.px,l.py) }
+
+// Moves the cat straight to a place in a given pose. `step` is for walking after a target; this is for everything else.
+fn act(old:Cat,x:f64,y:f64,kind:Action,yaw:f64,size:f64,dt:f64,high:f64,swing:f64) -> Cat {
+    let a = old
+    a.x = x
+    a.y = y
+    a.vx = (x-old.x)/dt
+    a.vy = (y-old.y)/dt
+    a.still = 0.0
+    a.hold = 0.0
+    a.seated = false
+    a.run = 0.0
+    a.dip = 0.0
+    a.dip_speed = 0.0
+    let cycle = if kind==.Sneak {0.34/0.56} else {0.26/0.56}
+    a.stride = unit(a.stride+length(x-old.x,y-old.y)/(cycle*size*0.535))
+    a.elapsed += dt
+    if kind!=old.kind {
+        a.elapsed = 0.0
+        a.from = old.q
+        a.from.spin = wrap(a.from.spin)
+        a.from.roll = wrap(a.from.roll)
+        a.from.swing = wrap(a.from.swing)
+    }
+    a.kind = kind
+    a.phase = if kind is .Stroll | .Sneak | .Moonwalk {a.stride} else {unit(a.elapsed/duration(kind))}
+    a = face_to(a,yaw,11.0,dt)
+    let q = pose(kind,a.phase)
+    q.rise += high
+    q.swing += swing
+    let fade = if kind is .Dangle | .Fall {0.12} else if kind is .Land | .Spotted | .Roll {0.05} else {0.26}
+    a.q = interpolate(a.from,q,smooth(0.0,fade,a.elapsed))
+    if kind is .Dangle | .Fall { a.q.swing = q.swing }
+    swish(a,(x-old.x)/(size*0.535),(y-old.y)/(size*0.535),dt)
+}
+
+fn grabbed(l:Life,a:Cat,h:Hands,size:f64) -> Life {
+    let b = l
+    let scale = size*0.535
+    b.mood = .Held
+    b.held = 0.0
+    b.moved = 0.0
+    b.high = a.q.rise
+    b.swing = 0.0
+    b.spin = 0.0
+    b.rough = 0.0
+    b.vx = 0.0
+    b.vy = 0.0
+    // Where the scruff is now, measured from the hand. It closes to nothing over the first moments.
+    b.grip = Point{x:a.x-h.at.x,y:a.y+(0.394+0.969*a.q.rise)*scale*0.55-h.at.y}
+    b.near = false
+    b
+}
+fn carry(l:Life,was:Life,a:Cat,h:Hands,size:f64,dt:f64) -> World {
+    let b = l
+    let scale = size*0.535
+    b.held += dt
+    b.moved += length(h.at.x-l.old.x,h.at.y-l.old.y)
+    // The hand's acceleration swings the body; gravity brings it back.
+    let jerk = ((l.px-was.px)/dt).clamp(-9000.0,9000.0)/size
+    b.spin += (-78.0*l.swing.sin()-1.15*jerk*l.swing.cos()-3.0*l.spin)*dt
+    b.spin = b.spin.clamp(-13.0,13.0)
+    b.swing = (l.swing+b.spin*dt).clamp(-1.9,1.9)
+    b.bob_speed += (((l.py-was.py)/dt).clamp(-9000.0,9000.0)/size*0.30-320.0*l.bob-16.0*l.bob_speed)*dt
+    b.bob = (l.bob+b.bob_speed*dt).clamp(-0.07,0.16)
+    if was.px*l.px+was.py*l.py < -60000.0 { b.rough += 1.0 }
+    b.rough = (b.rough-1.2*dt).max(0.0)
+    b.high = near(l.high,0.42,12.0,dt)
+    b.grip = Point{x:near(l.grip.x,0.0,16.0,dt),y:near(l.grip.y,0.0,16.0,dt)}
+    let x = h.at.x+b.grip.x
+    let y = h.at.y+b.grip.y-(0.60+b.high*0.969)*scale+0.206*size
+    let c = act(a,x,y,.Dangle,(b.px/size*0.05).clamp(-0.7,0.7)-0.25,size,dt,b.high,b.swing)
+    c.q.hip.y -= b.bob
+    c.q.waist.y -= b.bob*0.5
+    let kick = if b.held>1.6 && speed_of(b)<size {0.055*smooth(1.6,2.2,b.held)} else {0.0}
+    for i in 0..4 {
+        let t = b.held*17.0+i.to_f64()*2.2
+        c.q.paws[i].y += kick*t.sin()-b.bob*(if i<2 {0.3} else {1.3})
+        c.q.paws[i].z += kick*t.cos()
+        c.q.paws[i].x -= (b.spin*0.012).clamp(-0.08,0.08)
+    }
+    World{life:b,cat:c}
+}
+fn let_go(l:Life,a:Cat,size:f64) -> Life {
+    let b = l
+    let fast = speed_of(l).max(0.001)
+    let cap = (size*17.0/fast).min(1.0)
+    b.mood = .Air
+    b.vx = l.px*cap
+    b.vy = l.py*cap
+    b.vh = (fast*cap/size*0.30).min(3.4)
+    // Thrown hard, the cat goes heels over head in the direction of travel, and still finds its feet.
+    b.spin = if fast*cap>size*5.0 {if l.px>0.0 {-1.0} else {1.0}} else {0.0}
+    if b.spin!=0.0 { b.swing = l.swing-b.spin*tau() }
+    b
+}
+fn fly(l:Life,a:Cat,size:f64,room:Rect,dt:f64) -> World {
+    let b = l
+    let airborne = l.high>0.0
+    b.wait += dt
+    if airborne {
+        b.vh -= 13.0*dt
+        b.high = (l.high+b.vh*dt).max(0.0)
+        b.swing = near(l.swing,0.0,8.5,dt)
+    } else {
+        // Claws out: slide to a halt.
+        let fast = length(l.vx,l.vy)
+        let slower = (fast*(-3.4*dt).exp()-size*3.0*dt).max(0.0)
+        b.vx = l.vx*slower/fast.max(0.001)
+        b.vy = l.vy*slower/fast.max(0.001)
+        b.swing = 0.0
+    }
+    let x = a.x+b.vx*dt
+    let y = a.y+b.vy*dt
+    if room.w>0.0 {
+        let m = size*0.24
+        if x<room.x+m || x>room.x+room.w-m { b.vx *= -0.55 }
+        if y<room.y+m || y>room.y+room.h-m { b.vy *= -0.55 }
+        x = x.clamp(room.x+m,room.x+room.w-m)
+        y = y.clamp(room.y+m,room.y+room.h-m)
+    }
+    let yaw = if length(b.vx,b.vy)>30.0 {b.vx.atan2(-b.vy)} else {a.yaw}
+    let c = act(a,x,y,if b.high>0.0 {.Fall} else {.Land},yaw,size,dt,b.high,b.swing)
+    if airborne && b.high==0.0 { b.wait = 0.0 }
+    if !airborne && b.wait>0.55 && length(b.vx,b.vy)<20.0 {
+        b.mood = .Stay
+        b.spot = Point{x:c.x,y:c.y}
+        b.wait = 8.0
+    }
+    World{life:b,cat:c}
+}
+
+// ---- Agent 00Paw ----
+fn next_part(l:Life,a:Cat,h:Hands,size:f64,room:Rect) -> Life {
+    let b = l
+    let script = [Action.Stroll,.Pipe,.Sneak,.Inspect,.Notes,.Roll,.Peek,.Moonwalk,.Tip,.Stroll,.Sneak,.Inspect,.Pipe,.Roll,.Peek]
+    b.part = script[l.turn%15]
+    b.turn = l.turn+1
+    let edge = room.x+size*0.42
+    let wide = (room.w-size*0.84).max(1.0)
+    if b.part==.Stroll { b.goal = edge+wide*h.luck }
+    if b.part==.Sneak { b.goal = h.at.x+(if a.x<h.at.x {-0.95} else {0.95})*size }
+    if b.part==.Roll {
+        b.side = if a.x<room.x+room.w*0.5 {-1.0} else {1.0}
+        b.goal = if b.side<0.0 {room.x-size*0.36} else {room.x+room.w+size*0.36}
+    }
+    if b.part==.Moonwalk { b.goal = a.x-b.side*size*(2.0+3.0*h.luck) }
+    if b.part==.Stroll || b.part==.Sneak || b.part==.Moonwalk { b.goal = b.goal.clamp(edge,edge+wide) }
+    b.left = if b.part is .Stroll | .Sneak | .Roll | .Moonwalk {30.0} else {duration(b.part)*(if b.part==.Inspect || b.part==.Pipe {2.0} else {1.0})}
+    b
+}
+fn patrol(l:Life,a:Cat,h:Hands,size:f64,room:Rect,dt:f64) -> World {
+    let b = l
+    b.calm -= dt
+    b.left -= dt
+    let gap = length(h.at.x-a.x,h.at.y-a.y)
+    let rushed = speed_of(l)>size*7.0 && gap<size*1.3
+    if b.calm<=0.0 && !(b.part is .Roll | .Peek | .Spotted) {
+        if rushed { b.part = .Spotted
+            b.left = duration(.Spotted)
+            b.calm = 6.0
+        } else if gap<size*0.55 && speed_of(l)<size*1.5 && b.part!=.Tip { b.part = .Tip
+            b.left = duration(.Tip)
+            b.calm = 9.0
+        }
+    }
+    let travelling = b.part is .Stroll | .Sneak | .Roll | .Moonwalk
+    if b.left<=0.0 || (travelling && (a.x-b.goal).abs()<2.0) {
+        if b.part==.Spotted {
+            // Cover blown: dive away from the pointer.
+            b.part = .Roll
+            b.side = if h.at.x<a.x {1.0} else {-1.0}
+            b.goal = (a.x+b.side*size*4.5).clamp(room.x+size*0.42,room.x+room.w-size*0.42)
+            b.left = 30.0
+        } else { b = next_part(b,a,h,size,room) }
+    }
+    let pace = size*(if b.part==.Stroll {0.95} else if b.part==.Sneak {0.62} else if b.part==.Moonwalk {0.62} else if b.part==.Roll {4.2} else {0.0})
+    let way = if b.goal>a.x {1.0} else {-1.0}
+    let goes = b.part is .Stroll | .Sneak | .Roll | .Moonwalk
+    b.vx = near(l.vx,if goes {way*pace} else {0.0},if b.part==.Roll {14.0} else {7.0},dt)
+    let x = a.x+b.vx*dt
+    if goes && (b.goal-a.x)*(b.goal-x)<=0.0 { x = b.goal }
+    let wall = if b.side<0.0 {room.x} else {room.x+room.w}
+    if b.part==.Peek && (a.x-wall).abs()<size*0.5 {
+        // Hidden behind the edge until the coast is clear.
+        let t = unit(a.elapsed/duration(.Peek))
+        let out = if a.kind==.Peek {smooth(0.05,0.18,t)*(1.0-smooth(0.80,0.90,t))} else {0.0}
+        x = near(a.x,wall-b.side*size*(0.24*out-0.36),12.0,dt)
+    }
+    let beat = room.y+0.206*size+5.0
+    let far = a.y-beat
+    let y = a.y-far.clamp(-size*1.6*dt,size*1.6*dt)
+    let yaw = if b.part==.Stroll || b.part==.Sneak {way*1.02} else if b.part==.Moonwalk {-way*1.05} else if b.part==.Roll {way*1.45} else if b.part==.Peek {0.0} else if b.part==.Dizzy {0.0} else if b.part==.Inspect {if h.at.x<a.x {-0.5} else {0.35}} else {-0.32}
+    let c = act(a,x,y,b.part,yaw,size,dt,0.0,0.0)
+    if b.part==.Peek && b.side<0.0 { c.q.swing = -c.q.swing }
+    World{life:b,cat:c}
+}
+
+fn live_on(old:Life,cat:Cat,h:Hands,size:f64,dt:f64,room:Rect,trigger:u64,seated:bool) -> World {
+    let l = old
+    l.px = near(old.px,(h.at.x-old.old.x)/dt,28.0,dt)
+    l.py = near(old.py,(h.at.y-old.old.y)/dt,28.0,dt)
+    if h.agent!=l.agent {
+        l.agent = h.agent
+        l.puff = 0.0
+        l.calm = 3.0
+        l.left = 0.0
+        l.turn = 0
+        l.part = .Pipe
+        l.vx = 0.0
+        if l.mood is .Follow | .Agent | .Stay { l.mood = if h.agent {.Agent} else {.Follow} }
+    }
+    l.puff = (l.puff+dt/0.75).min(1.0)
+    l.quiet += dt
+    for i in 0..2 { l.taps[i] = near(l.taps[i],0.0,17.0,dt) }
+    if h.keys>0 {
+        if l.quiet>1.6 { l.burst = 0.0 }
+        l.burst += h.keys.to_f64()
+        l.quiet = 0.0
+        l.paw = 1-l.paw
+        l.taps[l.paw] = 1.0
+    }
+    let touch = h.reach && body_hit(cat,size,h.at)
+    l.hover = if touch {l.hover+dt} else {0.0}
+    if h.press && l.hover>0.22 && !(l.mood is .Held | .Air) { l = grabbed(l,cat,h,size) }
+    if h.buddy && l.burst>=3.0 && l.quiet<0.5 && h.caret_known && !(l.mood is .Held | .Air | .Desk) {
+        l.mood = .Desk
+        l.spot = desk_spot(h.caret,size,room)
+    }
+    let w = World{life:l,cat}
+    if l.mood==.Held {
+        w = carry(l,old,cat,h,size,dt)
+        if !h.down {
+            if w.life.held<0.28 && w.life.moved<6.0 {
+                w.life.mood = .Stay
+                w.life.spot = Point{x:cat.x,y:cat.y}
+                w.life.wait = 0.0-duration(.Pat)
+            } else { w.life = let_go(w.life,w.cat,size)
+                w.life.wait = 0.0
+            }
+        }
+    } else if l.mood==.Air {
+        w = fly(l,cat,size,room,dt)
+        if w.life.mood==.Stay && l.rough>2.5 { w.cat = step(w.cat,w.life.spot,size,dt,11,false)
+            w.life.rough = 0.0
+        }
+    } else if l.mood==.Stay {
+        let gone = length(h.at.x-l.spot.x,h.at.y-l.spot.y)>size*9.0
+        if l.wait<0.0 {
+            // A quick click is a stroke behind the ears.
+            w.life.wait = l.wait+dt
+            w.cat = act(cat,l.spot.x,l.spot.y,.Pat,-0.3,size,dt,near(cat.q.rise,0.0,14.0,dt),0.0)
+            if w.life.wait>=0.0 { w.life.wait = 0.0 }
+        } else {
+            w.life.wait = l.wait-dt
+            w.cat = if h.agent && cat.kind!=.Dizzy {act(cat,l.spot.x,l.spot.y,.Pipe,-0.32,size,dt,0.0,0.0)} else {step(cat,l.spot,size,dt,99,false)}
+            if w.life.wait<=0.0 || gone { w.life.mood = if h.agent {.Agent} else {.Follow}
+                w.life.left = 0.0
+            }
+        }
+    } else if l.mood==.Desk {
+        let there = length(cat.x-l.spot.x,cat.y-l.spot.y)<1.5
+        // Shuffle along only when the words get too close or jump away.
+        let ahead = desk_spot(h.caret,size,room)
+        if h.caret_known && l.quiet<0.5 && (length(ahead.x-l.spot.x,ahead.y-l.spot.y)>size*1.1 || (ahead.y-l.spot.y).abs()>size*0.12 || h.caret.x>l.spot.x-size*0.36 && h.caret.x<l.spot.x+size*0.3) { w.life.spot = ahead }
+        if there && l.quiet<2.2 { w.cat = act(cat,l.spot.x,l.spot.y,.Type,-0.85,size,dt,0.0,0.0) }
+        else { w.cat = step(cat,l.spot,size,dt,99,false) }
+        if (l.quiet>0.9 && speed_of(l)>size*1.5) || l.quiet>25.0 || !h.buddy { w.life.mood = if h.agent {.Agent} else {.Follow}
+            w.life.burst = 0.0
+            w.life.left = 0.0
+        }
+    } else if l.mood==.Agent {
+        if trigger<40 { w.life.part = action(trigger)
+            w.life.left = duration(action(trigger))
+            w.life.goal = cat.x+w.life.side*size*2.0
+            w.life.calm = 3.0
+        }
+        w = patrol(w.life,cat,h,size,room,dt)
+    } else {
+        // Close enough: sit tight, so the hand can reach over and pick the cat up.
+        let gap = length(h.at.x-cat.x,h.at.y-cat.y)
+        let close = h.beside && gap<size*0.62 && speed_of(l)<size*8.0
+        if !close { w.life.near = false }
+        else if !l.near && cat.still>0.35 { w.life.near = true
+            w.life.spot = Point{x:cat.x,y:cat.y}
+        }
+        let goal = if w.life.near {w.life.spot} else if h.beside {Point{x:h.at.x+size*0.28,y:h.at.y-size*0.26}} else {h.at}
+        // Stay below the menu bar: a cat on top of it would cover the icons.
+        if h.beside && room.h>0.0 && h.at.y>room.y+room.h { goal.y = room.y+room.h-size*0.62 }
+        w.cat = step(cat,goal,size,dt,trigger,seated)
+    }
+    w.life.old = h.at
+    w
+}
+// Just past the caret with its feet on the line, or before it when there is no room.
+fn desk_spot(c:Point,size:f64,room:Rect) -> Point {
+    let x = c.x+size*1.35
+    if x>room.x+room.w-size*0.4 { x = c.x-size*1.35 }
+    Point{x:x.clamp(room.x+size*0.4,(room.x+room.w-size*0.4).max(room.x+size*0.4)),y:(c.y+size*0.206).min(room.y+room.h-size*0.75).max(room.y+size*0.21)}
+}
+// Paws strike in time with the real keys.
+fn drum(q:Pose,l:Life,kind:Action) -> Pose {
+    let r = q
+    if kind==.Type {
+        for i in 0..2 {
+            r.paws[i].y += 0.075*(1.0-l.taps[i])*smooth(0.0,0.1,l.quiet+0.05)*(1.0-smooth(0.35,0.7,l.quiet))-0.03*l.taps[i]
+        }
+        r.nod += 0.05*(l.taps[0]+l.taps[1])
+        r.tilt += 0.045*(l.taps[0]-l.taps[1])
+        // Out of words? The cat looks up to see if you are all right.
+        let stuck = smooth(1.0,1.5,l.quiet)
+        r.nod -= 0.26*stuck
+        r.tilt += 0.14*stuck
+    }
+    r
+}
+
+fn scene_room() -> Rect { rect(0.0,0.0,1600.0,900.0) }
+test "the cat can be picked up, swings behind the hand, and lands on its feet" {
+    let size = 108.0
+    let a = Cat{x:400.0,y:400.0,q:standing(),from:standing(),still:1.0}
+    let l = Life{old:Point{x:400.0,y:405.0}}
+    let h = Hands{at:Point{x:400.0,y:405.0}}
+    for i in 0..30 { let w = live_on(l,a,h,size,1.0/60.0,scene_room(),99,false)
+        l = w.life
+        a = w.cat
+    }
+    assert (a.x-400.0).abs()<1.0
+    h.press = true
+    h.down = true
+    let least:f64 = 0.0
+    for i in 0..40 {
+        let w = live_on(l,a,h,size,1.0/60.0,scene_room(),99,false)
+        l = w.life
+        a = w.cat
+        h.press = false
+        h.at.x += 14.0
+        least = least.min(l.swing)
+    }
+    assert l.mood==.Held
+    assert least < -0.2
+    assert a.q.rise>0.3
+    h.down = false
+    for i in 0..150 {
+        let w = live_on(l,a,h,size,1.0/60.0,scene_room(),99,false)
+        l = w.life
+        a = w.cat
+        assert a.x>0.0 && a.x<1600.0
+    }
+    assert l.mood==.Stay
+    assert a.q.rise.abs()<0.03
+    assert a.q.swing.abs()<0.01
+    assert a.x>960.0
+}
+test "a quick click strokes the cat instead of dropping it" {
+    let a = Cat{x:400.0,y:400.0,q:standing(),from:standing()}
+    let l = Life{old:Point{x:400.0,y:405.0},hover:1.0}
+    let h = Hands{at:Point{x:400.0,y:405.0},press:true,down:true}
+    let w = live_on(l,a,h,108.0,1.0/60.0,scene_room(),99,false)
+    h.press = false
+    h.down = false
+    w = live_on(w.life,w.cat,h,108.0,1.0/60.0,scene_room(),99,false)
+    w = live_on(w.life,w.cat,h,108.0,1.0/60.0,scene_room(),99,false)
+    assert w.cat.kind==.Pat
+}
+test "typing brings the cat to the caret, and moving the mouse calls it back" {
+    let a = Cat{x:400.0,y:400.0,q:standing(),from:standing()}
+    let l = Life{old:Point{x:380.0,y:430.0}}
+    let h = Hands{at:Point{x:380.0,y:430.0},caret:Point{x:900.0,y:600.0},caret_known:true}
+    for i in 0..180 {
+        h.keys = if i%8==0 {1} else {0}
+        let w = live_on(l,a,h,108.0,1.0/60.0,scene_room(),99,false)
+        l = w.life
+        a = w.cat
+    }
+    assert a.kind==.Type
+    assert (a.x-900.0-1.35*108.0).abs()<2.0
+    h.keys = 0
+    for i in 0..120 {
+        if i>70 { h.at.x -= 5.0 }
+        let w = live_on(l,a,h,108.0,1.0/60.0,scene_room(),99,false)
+        l = w.life
+        a = w.cat
+    }
+    assert l.mood==.Follow
+}
+test "the agent keeps to the bottom of the screen and works through his routine" {
+    let a = Cat{x:400.0,y:700.0,q:standing(),from:standing()}
+    let l = Life{old:Point{x:380.0,y:430.0}}
+    let h = Hands{at:Point{x:380.0,y:830.0},agent:true}
+    let sneaked = false
+    let peeked = false
+    for i in 0..5400 {
+        h.luck = unit(i.to_f64()*0.618)
+        let w = live_on(l,a,h,108.0,1.0/60.0,scene_room(),99,false)
+        l = w.life
+        a = w.cat
+        if a.kind==.Sneak { sneaked = true }
+        if a.kind==.Peek { peeked = true }
+        if i>600 { assert a.y<40.0 && a.x> -54.0 && a.x<1654.0 }
+    }
+    assert sneaked && peeked
+}

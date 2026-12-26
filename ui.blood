@@ -1,0 +1,193 @@
+namespace pawparazzi
+fn title(i:u64) -> u64 needs { Mac } {
+    match i {
+        0 => ns(c"Stand"),
+        1 => ns(c"Walk"),
+        2 => ns(c"Run"),
+        3 => ns(c"Sit"),
+        4 => ns(c"Loading"),
+        5 => ns(c"Lie down"),
+        6 => ns(c"Sleep"),
+        7 => ns(c"Wake"),
+        8 => ns(c"Left paw"),
+        9 => ns(c"Right paw"),
+        10 => ns(c"Hop"),
+        11 => ns(c"Dizzy"),
+        12 => ns(c"Purr"),
+        13 => ns(c"Stretch"),
+        14 => ns(c"Meow"),
+        15 => ns(c"Roll"),
+        16 => ns(c"Groom"),
+        17 => ns(c"Knead"),
+        18 => ns(c"Black"),
+        19 => ns(c"Orange"),
+        20 => ns(c"Calico"),
+        21 => ns(c"Siamese"),
+        22 => ns(c"Tuxedo"),
+        23 => ns(c"Grey"),
+        24 => ns(c"Silver"),
+        25 => ns(c"White"),
+        26 => ns(c"Small"),
+        27 => ns(c"Medium"),
+        28 => ns(c"Large"),
+        29 => ns(c"Giant"),
+        30 => ns(c"Mute"),
+        31 => ns(c"Quiet"),
+        32 => ns(c"Medium"),
+        33 => ns(c"Full"),
+        34 => ns(c"None"),
+        35 => ns(c"Yarn"),
+        36 => ns(c"Mouse"),
+        37 => ns(c"Feather"),
+        38 => ns(c"Fish"),
+        39 => ns(c"Beside"),
+        40 => ns(c"Centered"),
+        41 => ns(c"Idle meows"),
+        42 => ns(c"Hide in captures"),
+        43 => ns(c"Pause cat"),
+        44 => ns(c"Open Pawparazzi"),
+        45 => ns(c"Quit Pawparazzi"),
+        46 => ns(c"Custom color"),
+        47 => ns(c"Rotate 45°"),
+        48 => ns(c"Slow motion"),
+        49 => ns(c"Show joints"),
+        50 => ns(c"Pause preview"),
+        51 => ns(c"Next frame"),
+        52 => ns(c"All poses"),
+        53 => ns(c"Follow live"),
+        54 => ns(c"Resume cat"),
+        55 => ns(c"Previous frame"),
+        56 => ns(c"Half speed"),
+        57 => ns(c"Laser"),
+        59 => ns(c"Agent 00Paw"),
+        60 => ns(c"Typing buddy"),
+        62 => ns(c"Let the cat find your text cursor…"),
+        64 => ns(c"Choose a move"),
+        100 => ns(c"Pipe"),
+        101 => ns(c"Stroll"),
+        102 => ns(c"Sneak"),
+        103 => ns(c"Peek"),
+        104 => ns(c"Inspect"),
+        105 => ns(c"Tip hat"),
+        106 => ns(c"Spotted!"),
+        107 => ns(c"Notes"),
+        108 => ns(c"Moonwalk"),
+        _ => ns(c"")
+    }
+}
+fn resource(path:u64) -> u64 needs { Mac } {
+    Mac.arg(get(get(Mac.cls(c"NSBundle"),c"mainBundle"),c"resourcePath"),Mac.sel(c"stringByAppendingPathComponent:"),path)
+}
+fn command(o:u64,queue:u64,i:u64) needs { Mac } {
+    set(o,c"setTarget:",queue)
+    set(o,c"setAction:",Mac.sel(c"addObject:"))
+    set(o,c"setTag:",i)
+    set(o,c"setTitle:",title(i))
+}
+fn button(parent:u64,queue:u64,i:u64,r:Rect) -> u64 needs { Mac } {
+    let b = Mac.place(alloc(c"NSButton"),Mac.sel(c"initWithFrame:"),r)
+    command(b,queue,i)
+    set(b,c"setBezelStyle:",1)
+    if i>=18 && i<26 {
+        set(b,c"setBezelStyle:",6)
+        set(b,c"setImagePosition:",5)
+    }
+    if i==41 || i==42 || i==48 || i==49 || i==50 || i==52 || i==56 || i==59 || i==60 {
+        set(b,c"setButtonType:",3)
+    }
+    add(parent,b)
+    b
+}
+fn label(v:u64,s:std.ffi.CStr,x:f64,y:f64,size:f64) needs { Mac } {
+    let l = Mac.arg(Mac.cls(c"NSTextField"),Mac.sel(c"labelWithString:"),ns(s))
+    set(l,c"setFont:",Mac.scalar(Mac.cls(c"NSFont"),Mac.sel(c"boldSystemFontOfSize:"),size))
+    let _ = get(l,c"sizeToFit")
+    let _ = Mac.position(l,Mac.sel(c"setFrameOrigin:"),Point{x,y})
+    add(v,l)
+}
+fn menu_item(menu:u64,q:u64,i:u64) -> u64 needs { Mac } {
+    let o = get(Mac.cls(c"NSMenuItem"),c"new")
+    command(o,q,i)
+    set(menu,c"addItem:",o)
+    o
+}
+fn submenu(parent:u64,s:std.ffi.CStr) -> u64 needs { Mac } {
+    let item = get(Mac.cls(c"NSMenuItem"),c"new")
+    set(item,c"setTitle:",ns(s))
+    let m = get(Mac.cls(c"NSMenu"),c"new")
+    set(item,c"setSubmenu:",m)
+    set(parent,c"addItem:",item)
+    m
+}
+fn show(app:u64,w:u64) needs { Mac } {
+    set(app,c"activateIgnoringOtherApps:",1)
+    set(w,c"makeKeyAndOrderFront:",0)
+}
+@derive(Copy)
+struct UI {
+    win:u64, view:u64, preview:u64, queue:u64, well:u64, slider:u64, first:u64
+}
+fn controls(app:u64,g:Gpu) -> UI needs { Mac } {
+    let w = Mac.win(alloc(c"NSWindow"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),rect(0.0,0.0,840.0,568.0),7,2,0)
+    set(w,c"setReleasedWhenClosed:",0)
+    set(w,c"setTitle:",ns(c"Pawparazzi"))
+    let _ = get(w,c"center")
+    let v = get(w,c"contentView")
+    let q = get(Mac.cls(c"NSMutableArray"),c"new")
+    label(v,c"Pawparazzi",22.0,520.0,24.0)
+    label(v,c"Coat",456.0,525.0,17.0)
+    let preview = surface(g,v,rect(22.0,266.0,410.0,242.0))
+    let _ = Mac.scalar(preview,Mac.sel(c"setCornerRadius:"),12.0)
+    set(preview,c"setMasksToBounds:",1)
+    let first:u64 = 0
+    for i in 0..18 {
+        let b = button(v,q,i,rect(18.0+(i%6).to_f64()*70.0,187.0-(i/6).to_f64()*34.0,74.0,34.0))
+        if i==0 { first = b }
+    }
+    for i in 0..8 {
+        let b = button(v,q,18+i,rect(456.0+(i%4).to_f64()*92.0,452.0-(i/4).to_f64()*67.0,87.0,63.0))
+        set(b,c"setImage:",portrait(g,bust(i,coat(i),false),33.0))
+    }
+    let _ = button(v,q,59,rect(572.0,517.0,125.0,34.0))
+    let _ = button(v,q,60,rect(700.0,517.0,125.0,34.0))
+    let well = Mac.place(alloc(c"NSColorWell"),Mac.sel(c"initWithFrame:"),rect(459.0,345.0,64.0,32.0))
+    set(well,c"setTarget:",q)
+    set(well,c"setAction:",Mac.sel(c"addObject:"))
+    set(well,c"setTag:",46)
+    add(v,well)
+    label(v,c"Custom coat",531.0,351.0,13.0)
+    label(v,c"Size",457.0,315.0,14.0)
+    label(v,c"Volume",457.0,250.0,14.0)
+    label(v,c"Idle toy",457.0,185.0,14.0)
+    for i in 0..13 {
+        let row = if i<4 {0.0} else if i<8 {1.0} else {2.0}
+        let col = if i<8 {i%4} else {i-8}
+        let width = if i<8 {92.0} else {73.6}
+        let _ = button(v,q,26+i,rect(452.0+width*col.to_f64(),279.0-row*65.0,width+4.0,34.0))
+    }
+    label(v,c"Pointer",457.0,119.0,14.0)
+    for i in 0..4 {
+        let _ = button(v,q,39+i,rect(454.0+(i%2).to_f64()*181.0,82.0-(i/2).to_f64()*47.0,175.0,34.0))
+    }
+    for i in 0..7 {
+        let _ = button(v,q,47+i,rect(19.0+(i%3).to_f64()*140.0,88.0-(i/3).to_f64()*34.0,137.0,32.0))
+    }
+    let _ = button(v,q,55,rect(159.0,20.0,137.0,32.0))
+    let _ = button(v,q,56,rect(299.0,20.0,137.0,32.0))
+    let slider = Mac.place(alloc(c"NSSlider"),Mac.sel(c"initWithFrame:"),rect(173.0,224.0,258.0,24.0))
+    let _ = Mac.scalar(slider,Mac.sel(c"setMaxValue:"),1.0)
+    set(slider,c"setTarget:",q)
+    set(slider,c"setAction:",Mac.sel(c"addObject:"))
+    set(slider,c"setTag:",58)
+    set(slider,c"setAccessibilityLabel:",ns(c"Cycle position"))
+    add(v,slider)
+    let _ = button(v,q,43,rect(297.0,517.0,137.0,34.0))
+    label(v,c"Motion studio",22.0,226.0,16.0)
+    let top = get(Mac.cls(c"NSMenu"),c"new")
+    let file = submenu(top,c"Pawparazzi")
+    set(menu_item(file,q,44),c"setKeyEquivalent:",ns(c"o"))
+    set(menu_item(file,q,45),c"setKeyEquivalent:",ns(c"q"))
+    set(app,c"setMainMenu:",top)
+    show(app,w)
+    UI{win:w,view:v,preview,queue:q,well,slider,first}
+}

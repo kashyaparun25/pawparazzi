@@ -1,0 +1,434 @@
+namespace pawparazzi
+fn sample(path:std.ffi.CStr) -> u64 needs { Mac } {
+    Mac.pair(alloc(c"NSSound"),Mac.sel(c"initWithContentsOfFile:byReference:"),resource(ns(path)),0)
+}
+fn pref(key:u64,d:u64) -> u64 needs { Mac } {
+    let obj = Mac.arg(get(Mac.cls(c"NSUserDefaults"),c"standardUserDefaults"),Mac.sel(c"objectForKey:"),key)
+    if obj==0 {d} else {get(obj,c"integerValue")}
+}
+fn save_pref(key:u64,n:u64) needs { Mac } {
+    let _ = Mac.pair(get(Mac.cls(c"NSUserDefaults"),c"standardUserDefaults"),Mac.sel(c"setInteger:forKey:"),n,key)
+}
+fn shortcut() -> u64 needs { Mac } {
+    if Mac.key(1,72)!=0 || Mac.key(1,73)!=0 || Mac.key(1,74)!=0 {return 14}
+    if (Mac.key(1,59)!=0 || Mac.key(1,62)!=0) && (Mac.key(1,58)!=0 || Mac.key(1,61)!=0) {
+        if Mac.key(1,46)!=0 { return 14 }
+        if Mac.key(1,37)!=0 { return 4 }
+        if Mac.key(1,35)!=0 || (Mac.key(1,8)!=0 && Mac.key(1,55)!=0) { return 43 }
+    }
+    99
+}
+fn due(now:f64) -> f64 needs { Mac } { now+180.0+Mac.rand(301).to_f64() }
+// The cat's window is twice as big as the cat, so it can swing by the scruff without hitting an edge.
+fn overlay_scene(g:Gpu,layer:u64,s:Scene) needs { Mac } {
+    let u:[f32;256] = [0.0f32;256]
+    skeleton(mut u,s)
+    let f = begin(g,layer,rect(0.0,0.0,0.0,0.0))
+    stamp(f,g.cat,mut u,rect(0.0,0.0,1.0,1.0),rect(-1.869,-1.484,1.869,2.254))
+    finish(f)
+}
+// In disguise, the first nine buttons play the agent's own moves.
+fn chosen(i:u64,agent:bool) -> u64 { if agent && i<9 {i+23} else {i} }
+fn room_at(p:Point) -> Rect needs { Mac } {
+    let screens = get(Mac.cls(c"NSScreen"),c"screens")
+    let found = 0
+    for i in 0..get(screens,c"count") {
+        let s = Mac.arg(screens,Mac.sel(c"objectAtIndex:"),i)
+        let r = Mac.area(s,Mac.sel(c"frame"))
+        if i==0 || (p.x>=r.x && p.x<r.x+r.w && p.y>=r.y && p.y<=r.y+r.h) { found = s }
+    }
+    if found==0 {rect(0.0,0.0,0.0,0.0)} else {Mac.area(found,Mac.sel(c"visibleFrame"))}
+}
+fn posed(k:Action,clock:f64,angle:f64,id:u64,rgb:u64,bones:bool,agent:bool) -> Scene {
+    let p = unit(clock/duration(k))
+    let q = pose(k,p)
+    let yaw = angle+(if k is .Walk | .Run {1.35} else if k==.Roll {1.0} else if k==.Stretch {-0.9} else if k is .Left | .Right | .Hop | .Purr | .Dizzy | .Peek {0.0} else if k is .Stroll | .Sneak {1.02} else if k==.Moonwalk {-1.05} else {-0.38})
+    Scene{q,tail:tail_rest(q,yaw),yaw,coat:id,rgb,kind:k,p,bones,agent,clock}
+}
+fn live(l:Life,a:Cat,look:f64,angle:f64,id:u64,rgb:u64,bones:bool) -> Scene {
+    let q = drum(a.q,l,a.kind)
+    q.turn += look
+    let yaw = a.yaw+angle
+    Scene{q,tail:if angle==0.0 {a.tail} else {tail_rest(q,yaw)},yaw,coat:id,rgb,kind:a.kind,p:a.phase,bones,agent:l.agent,puff:l.puff,beat:l.quiet}
+}
+fn studio(g:Gpu,layer:u64,s:Scene,sheet:bool,toy:u64,clock:f64,angle:f64) needs { Mac } {
+    let f = begin(g,layer,rect(1.0,0.922,0.741,1.0))
+    let u:[f32;256] = [0.0f32;256]
+    if sheet {
+        for i in 0..18 {
+            skeleton(mut u,posed(action(chosen(i,s.agent)),clock,angle,s.coat,s.rgb,s.bones,s.agent))
+            let x = (34.0+68.0*(i%6).to_f64())/205.0-1.0
+            let y = (201.0-79.0*(i/6).to_f64())/121.0-1.0
+            stamp(f,g.cat,mut u,rect(x,y,36.0/205.0,40.0/121.0),rect(-0.973,-0.622,0.973,1.541))
+        }
+    } else {
+        if toy>0 {
+            let b = drop_toy(Toy{show:1.0},0.0,0.0,1.0)
+            b.high = 0.0
+            let x = 0.8*(clock*0.9).sin()
+            b = roll(b,x,0.0,1.0)
+            toy_paint(mut u,b,toy,1.0,clock)
+            stamp(f,g.toy,mut u,rect(-0.62+x*0.1,-0.50,96.0/205.0,96.0/121.0),rect(-4.4,-4.4,4.4,4.4))
+        }
+        skeleton(mut u,s)
+        stamp(f,g.cat,mut u,rect(0.0,0.0,1.0,1.0),rect(-1.708,-0.52,1.708,1.497))
+    }
+    finish(f)
+}
+pub fn main() {
+    if std.os.target() is .MacOs { provide { Mac } { mac_app() } } else { provide { Desk } { desktop_app() } }
+}
+fn mac_app() needs { Mac } {
+    let app = get(Mac.cls(c"NSApplication"),c"sharedApplication")
+    set(app,c"setActivationPolicy:",0)
+    let _ = get(app,c"finishLaunching")
+    let g = gpu()
+    let toy_panel = overlay(999)
+    let toy_layer = surface(g,get(toy_panel,c"contentView"),rect(0.0,0.0,108.0,108.0))
+    let toy_view = get(get(get(toy_panel,c"contentView"),c"subviews"),c"firstObject")
+    let panel = overlay(1000)
+    let layer = surface(g,get(panel,c"contentView"),rect(0.0,0.0,108.0,108.0))
+    let v = get(get(get(panel,c"contentView"),c"subviews"),c"firstObject")
+    let ui = controls(app,g)
+    let top = bar(g,ui.queue)
+    let opened = false
+    let toggled = 0.0
+    let sounds = [sample(c"Meow.wav"),sample(c"PawTap.wav"),sample(c"Purr.wav"),sample(c"Dizzy.wav")]
+    let sizes:[f64;4] = [76.0,108.0,140.0,176.0]
+    let volumes:[f32;4] = [0.0,0.3,0.75,1.0]
+    let keys = [ns(c"coat"),ns(c"size"),ns(c"volume"),ns(c"toy"),ns(c"position"),ns(c"meows"),ns(c"privacy"),ns(c"custom"),ns(c"agent"),ns(c"buddy"),ns(c"asked")]
+    let cfg:[u64;11] = [0,1,2,1,0,1,0,0,0,1,0]
+    for i in 0..11 { cfg[i] = pref(keys[i],cfg[i]) }
+    let mouse = Mac.cls(c"NSEvent")
+    let pt = Mac.pt(mouse,Mac.sel(c"mouseLocation"))
+    let a = Cat{x:pt.x,y:pt.y,q:standing(),from:standing()}
+    let life = Life{old:pt}
+    let room = room_at(pt)
+    let strokes = Mac.count(1,10)
+    let insertion = rect(0.0,0.0,0.0,0.0)
+    let looked = 0.0
+    let holding = false
+    let toy = Toy{}
+    let ratio:f64 = 0.0
+    let knob:f64 = 0.0
+    let grab = false
+    let fresh = true
+    let spot = Point{x:-99999.0,y:0.0}
+    // Ask once. If the answer is no, the cat sits on the window instead of beside the text.
+    if cfg[9]==1 && cfg[10]==0 && Mac.trusted()==0 {
+        ask_for_caret()
+        save_pref(keys[10],1)
+        cfg[10] = 1
+    }
+    let last = Mac.time()
+    let deadline = due(last)
+    let clock:f64 = 0.0
+    let angle:f64 = 0.0
+    let selected:u64 = 99
+    let paused = false
+    let slow = false
+    let halved = false
+    let frozen = false
+    let sheet = false
+    let bones = false
+    let buttons:u64 = 0
+    let clicks = [Mac.count(1,1),Mac.count(1,3),Mac.count(1,25)]
+    let wheel = Mac.count(1,22)
+    let key:u64 = 99
+    let dirty = true
+    let active = true
+    loop {
+        let pool = Mac.pool()
+        let now = Mac.time()
+        let dt = (now-last).clamp(0.001,0.05)
+        last = now
+        let hot = shortcut()
+        let tag = if key!=hot {hot} else {99}
+        key = hot
+        let sender = get(ui.queue,c"firstObject")
+        if sender!=0 {
+            tag = get(sender,c"tag")
+            if tag>=70 && tag<74 {
+                let i = get(sender,c"selectedSegment")
+                tag = if tag==72 && i==5 {57} else {[26u64,30,34,39][tag-70]+i}
+            }
+            set(ui.queue,c"removeObjectAtIndex:",0)
+        }
+        if tag==45 { Mac.drain(pool)
+            break
+        }
+        if tag<18 { selected = chosen(tag,cfg[8]==1)
+            clock = 0.0
+            sheet = false
+        }
+        if tag>=18 && tag<26 { cfg[0] = tag-18 }
+        if tag>=26 && tag<30 { cfg[1] = tag-26 }
+        if tag>=30 && tag<34 { cfg[2] = tag-30 }
+        if tag>=34 && tag<39 { cfg[3] = tag-34 }
+        if tag==57 {cfg[3] = 5}
+        if tag==35 {fresh = true}
+        if tag>=39 && tag<41 { cfg[4] = tag-39 }
+        if tag==41 { cfg[5] = 1-cfg[5]
+            deadline = due(now)
+        }
+        if tag==59 { cfg[8] = 1-cfg[8]
+            selected = 99
+        }
+        if tag==60 { cfg[9] = 1-cfg[9]
+            if cfg[9]==1 && Mac.trusted()==0 { ask_for_caret() }
+        }
+        if tag==42 { cfg[6] = 1-cfg[6] }
+        if tag==43 { paused = !paused }
+        if tag==62 {
+            ask_for_caret()
+            set(get(Mac.cls(c"NSWorkspace"),c"sharedWorkspace"),c"openURL:",Mac.arg(Mac.cls(c"NSURL"),Mac.sel(c"URLWithString:"),ns(c"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")))
+        }
+        if tag==61 {
+            // One click can show up twice, here and as a click outside, in either order. Count it once.
+            if now-toggled<0.35 { }
+            else if opened { set(top.panel,c"orderOut:",0)
+                opened = false
+                toggled = now
+            } else { open_bar(top,Mac.pt(mouse,Mac.sel(c"mouseLocation")))
+                opened = true
+                toggled = now
+            }
+        }
+        if opened && tag is 44 | 62 | 63 { opened = false
+            set(top.panel,c"orderOut:",0)
+        }
+        if tag==44 || (!active && get(app,c"isActive")!=0 && get(ui.win,c"isVisible")==0) { show(app,ui.win) }
+        active = get(app,c"isActive")!=0
+        if tag==46 || tag==63 {
+            if sender==ui.well {
+                let col = Mac.arg(get(ui.well,c"color"),Mac.sel(c"colorUsingColorSpace:"),get(Mac.cls(c"NSColorSpace"),c"sRGBColorSpace"))
+                cfg[0] = 8
+                cfg[7] = (Mac.number(col,Mac.sel(c"redComponent"))*255.0).to_u64()*65536+(Mac.number(col,Mac.sel(c"greenComponent"))*255.0).to_u64()*256+(Mac.number(col,Mac.sel(c"blueComponent"))*255.0).to_u64()
+            } else { show(app,ui.win)
+                set(ui.well,c"activate:",1)
+            }
+        }
+        if tag==47 { angle += tau()/8.0
+            if selected==99 {selected = 0}
+        }
+        if tag==48 { slow = !slow
+            halved = false
+        }
+        if tag==56 { halved = !halved
+            slow = false
+        }
+        if (tag==48 || tag==56) && selected==99 { selected = 1 }
+        if tag==49 { bones = !bones }
+        if tag==50 || tag==51 || tag==55 || tag==58 {
+            if selected==99 {selected = 0}
+            frozen = tag!=50 || !frozen
+            if tag==58 {clock = duration(action(selected))*Mac.number(ui.slider,Mac.sel(c"doubleValue"))}
+            if tag==55 {clock -= 1.0/60.0}
+            if tag==51 { clock += 1.0/60.0 }
+        }
+        if tag==52 { sheet = !sheet }
+        if tag==53 { selected = 99
+            angle = 0.0
+            frozen = false
+            sheet = false
+        }
+        let size = sizes[cfg[1]%4]
+        if dirty || tag!=99 {
+            dirty = false
+            let ids = [18+cfg[0],26+cfg[1],30+cfg[2],34+cfg[3],39+cfg[4]]
+            for i in 18..43 {
+                let b = Mac.arg(ui.view,Mac.sel(c"viewWithTag:"),i)
+                let on = (i<26 && i==ids[0]) || i==ids[1] || i==ids[2] || i==ids[3] || i==ids[4] || (i==41 && cfg[5]==1) || (i==42 && cfg[6]==1)
+                if i<26 {
+                    set(b,c"setContentTintColor:",if on {get(Mac.cls(c"NSColor"),c"systemOrangeColor")} else {0})
+                    set(b,c"setState:",if on {1} else {0})
+                } else if i>=41 { set(b,c"setState:",if on {1} else {0}) }
+                else {set(b,c"setBezelColor:",if on {get(Mac.cls(c"NSColor"),c"systemOrangeColor")} else {0})}
+            }
+            for i in 59..61 {
+                let on:u64 = if cfg[i-51]==1 {1} else {0}
+                set(Mac.arg(ui.view,Mac.sel(c"viewWithTag:"),i),c"setState:",on)
+            }
+            for i in 0..9 {
+                let name = title(if cfg[8]==1 {i+100} else {i})
+                // Tag 0 also matches plain views, so ask the first button by position.
+                set(if i==0 {ui.first} else {Mac.arg(ui.view,Mac.sel(c"viewWithTag:"),i)},c"setTitle:",name)
+            }
+            let states = [slow,bones,frozen,false,sheet]
+            for i in 0..5 {
+                if i!=3 { set(Mac.arg(ui.view,Mac.sel(c"viewWithTag:"),48+i),c"setState:",if states[i] {1} else {0}) }
+            }
+            set(Mac.arg(ui.view,Mac.sel(c"viewWithTag:"),56),c"setState:",if halved {1} else {0})
+            refresh(top,cfg)
+            let name = title(if paused {54} else {43})
+            set(top.pause,c"setTitle:",name)
+            set(top.icon,c"setAppearsDisabled:",if paused {1} else {0})
+            set(Mac.arg(ui.view,Mac.sel(c"viewWithTag:"),43),c"setTitle:",name)
+            for w in [toy_panel,panel] {
+                set(w,c"setSharingType:",1-cfg[6])
+                if paused {set(w,c"orderOut:",0)} else { let _ = get(w,c"orderFrontRegardless") }
+                let _ = Mac.position(w,Mac.sel(c"setContentSize:"),{ let side = size*(if w==panel {2.0} else {1.5})
+                    Point{x:side,y:side} })
+            }
+            frame(v,rect(0.0,0.0,size*2.0,size*2.0))
+            frame(toy_view,rect(0.0,0.0,size*1.5,size*1.5))
+            ratio = 0.0
+            if (tag>=18 && tag<=42) || tag==46  || tag==57 || tag==59 || tag==60 { for i in 0..11 { save_pref(keys[i],cfg[i]) } }
+        }
+        let sharp = Mac.number(panel,Mac.sel(c"backingScaleFactor")).max(1.0)
+        if sharp!=ratio { ratio = sharp
+            fresh = true
+            fit(layer,size*2.0,size*2.0,sharp)
+            fit(toy_layer,size*1.5,size*1.5,sharp)
+            fit(ui.preview,410.0,242.0,2.0)
+        }
+        let visible = get(ui.win,c"isVisible")!=0
+        let pos = Mac.pt(mouse,Mac.sel(c"mouseLocation"))
+        let mask = get(mouse,c"pressedMouseButtons")
+        let local = Mac.pt(ui.win,Mac.sel(c"mouseLocationOutsideOfEventStream"))
+        let over = visible && local.x>=0.0 && local.x<840.0 && local.y>=0.0 && local.y<608.0
+        let sheet_area = Mac.area(top.panel,Mac.sel(c"frame"))
+        let on_panel = opened && inside(sheet_area,pos)
+        let scroll = Mac.count(1,22)
+        let trigger = tag
+        let counts = [Mac.count(1,1),Mac.count(1,3),Mac.count(1,25)]
+        if tag==99 && !over && !on_panel && !opened && cfg[8]==0 {
+            for i in 0..3 { if counts[i]!=clicks[i] {trigger = 8+i} }
+            if mask!=buttons && mask!=0 { trigger = if mask==1 {8} else if mask==2 {9} else {10} }
+            if scroll!=wheel && a.kind!=.Roll { trigger = 15 }
+            if mask==1 && a.hold<=0.0 && (a.vx.abs()+a.vy.abs())>100.0 { trigger = 13 }
+        }
+        if over && local.x>22.0 && local.x<432.0 && local.y>266.0 && local.y<508.0 && mask==1 && !sheet && !holding {
+            if buttons==0 || selected!=13 && (a.vx.abs()+a.vy.abs())>90.0 {
+                selected = if buttons==0 {14} else {13}
+                trigger = selected
+                clock = 0.0
+            }
+        }
+        if opened {
+            if on_panel && pos.y>sheet_area.y+sheet_area.h-126.0 {
+                // Clicking the cat in the panel strokes the real one.
+                if mask==1 && buttons==0 { trigger = 12 }
+            } else if now-toggled>0.35 && (mask!=0 && buttons==0 || counts[0]!=clicks[0]) && !on_panel && tag==99 || Mac.key(1,53)!=0 {
+                opened = false
+                toggled = now
+                set(top.panel,c"orderOut:",0)
+            }
+        }
+        let press = mask==1 && buttons==0 && (!over || holding) && !on_panel
+        let hand = pos
+        clicks = counts
+        buttons = mask
+        wheel = scroll
+        let typed = Mac.count(1,10)
+        let keys_hit:u64 = if typed==strokes {0} else {1}
+        strokes = typed
+        if cfg[9]==1 && !paused && keys_hit>0 && now-looked>0.12 { looked = now
+            insertion = caret(size)
+        }
+        let rgb = if cfg[0]==8 {cfg[7]} else {coat(cfg[0])}
+        if !paused {
+            let auto = trigger==99 && a.kind==.Sit && a.still>3.7 && now>=deadline && cfg[5]==1 && cfg[2]>0
+            let old = a.kind
+            // Settled next to a still ball, the cat cannot resist giving it one tap.
+            let tempted = trigger==99 && !auto && a.kind==.Sit && a.still>4.95 && a.still<5.3 && toy.show>0.9 && !toy.held && toy.since>0.7 && length(toy.x-a.x,toy.y-a.y)<size
+            if auto {trigger = 14}
+            if tempted {trigger = if toy.x<a.x {8} else {9}}
+            let far_toy = toy.show<=0.5 || length(hand.x-toy.x,hand.y-toy.y-toy.high)>=1.35*size*0.165
+            // While the panel is open the cat waits beside it, out of the way of the controls.
+            let spot_by = Point{x:sheet_area.x-size*0.55,y:sheet_area.y+sheet_area.h-size*1.1}
+            let h = Hands{at:if opened && !(life.mood is .Held | .Air) {spot_by} else {hand},press,down:mask==1,keys:keys_hit,
+                caret:Point{x:insertion.x,y:insertion.y},caret_known:insertion.w>0.0,
+                beside:cfg[4]==0,reach:!on_panel && far_toy && !toy.held && (cfg[4]==0 || cfg[8]==1 || life.mood==.Stay || Mac.key(1,58)!=0),
+                buddy:cfg[9]==1,agent:cfg[8]==1,luck:Mac.rand(1000).to_f64()/1000.0}
+            // On patrol the cat half leaves the screen, so its own position is a poor guide to which screen it is on.
+            if life.mood==.Desk || (h.caret_known && life.burst>=2.0 && life.quiet<0.5 && !(life.mood is .Held | .Air)) { room = room_at(h.caret) }
+            else if life.mood!=.Agent || life.part==.Pipe { room = room_at(Point{x:a.x,y:a.y}) }
+            let before = life
+            let w = live_on(life,a,h,size,dt,room,trigger,auto || tempted)
+            life = w.life
+            a = w.cat
+            let hold = life.mood==.Held || (life.hover>0.22 && life.mood!=.Air)
+            if hold!=holding { holding = hold
+                set(panel,c"setIgnoresMouseEvents:",if hold {0} else {1})
+            }
+            let lifted = life.mood==.Held && life.held>=0.28 && before.held<0.28
+            if old!=a.kind || lifted || (trigger<18 && life.mood==.Follow) {
+                let k = a.kind
+                let fx:u64 = if k==.Meow || lifted {0} else if k is .Left | .Right | .Hop {1} else if k is .Purr | .Pat {2} else if k==.Dizzy {3} else {4}
+                if fx==0 {deadline = due(now)}
+                if fx<4 && cfg[2]>0 && !tempted {
+                    let s = sounds[fx]
+                    let _ = get(s,c"stop")
+                    Mac.volume(s,Mac.sel(c"setVolume:"),volumes[cfg[2]%4])
+                    let _ = get(s,c"play")
+                }
+            }
+            let half = size*0.75
+            if fresh || length(a.x-spot.x,a.y-spot.y)>0.05 { spot = Point{x:a.x,y:a.y}
+                let _ = Mac.position(panel,Mac.sel(c"setFrameOrigin:"),Point{x:a.x-size,y:a.y-size})
+            }
+            let seen = live(life,a,if life.mood==.Follow {toy.look} else {0.0},0.0,cfg[0],rgb,false)
+            let rim = screen_edge(life,a,size,room)
+            seen.edge = rim.x
+            seen.side = rim.y
+            seen.clock = now%1000.0
+            overlay_scene(g,layer,seen)
+
+            let screen = get(toy_panel,c"screen")
+            if toy.show==0.0 {screen = get(panel,c"screen")}
+            let yard = if screen==0 {rect(0.0,0.0,0.0,0.0)} else {Mac.area(screen,Mac.sel(c"visibleFrame"))}
+            let shown = toy.show>0.0
+            toy = play(toy,a,size,hand,press && life.mood!=.Held,mask==1 && life.mood!=.Held,if cfg[8]==1 {0} else {cfg[3]},yard,dt)
+            if shown || toy.show>0.0 {
+                let r = size*0.165
+                let over_toy = toy.show>0.5 && length(hand.x-toy.x,hand.y-toy.y-toy.high)<1.35*r
+                // The toy only takes clicks while the pointer is on it. Everything around it stays clickable.
+                if grab!=(over_toy || toy.held) { grab = !grab
+                    set(toy_panel,c"setIgnoresMouseEvents:",if grab {0} else {1})
+                }
+                // A ball at rest looks the same every frame. The other toys never quite sit still.
+                if fresh || cfg[3]!=1 || toy.held || toy.show<0.999 || toy.since<2.0 || length(toy.vx,toy.vy)>0.0 {
+                    let _ = Mac.position(toy_panel,Mac.sel(c"setFrameOrigin:"),Point{x:toy.x-half,y:toy.y-half})
+                    let u:[f32;256] = [0.0f32;256]
+                    toy_paint(mut u,toy,cfg[3],r,now)
+                    let f = begin(g,toy_layer,rect(0.0,0.0,0.0,0.0))
+                    stamp(f,g.toy,mut u,rect(0.0,0.0,1.0,1.0),rect(-0.75/0.165,-0.75/0.165,0.75/0.165,0.75/0.165))
+                    finish(f)
+                }
+            }
+            fresh = false
+        }
+        top = animate(top,g,life,a,cfg,rgb,hand,opened,paused,now)
+        if opened {
+            let s = live(life,a,0.0,0.0,cfg[0],rgb,false)
+            s.clock = now%1000.0
+            if a.kind is .Idle | .Sit | .Pipe { s.yaw = 0.0
+                s.q.turn = top.turn
+                s.tail = tail_rest(s.q,0.0)
+            }
+            let f = begin(g,top.stage,rect(1.0,0.922,0.741,1.0))
+            let u:[f32;256] = [0.0f32;256]
+            skeleton(mut u,s)
+            stamp(f,g.cat,mut u,rect(0.0,0.0,1.0,1.0),rect(-1.88,-0.20,1.88,1.25))
+            finish(f)
+        }
+        if visible {
+            if !frozen { clock += dt*(if slow {0.25} else if halved {0.5} else {1.0}) }
+            if !frozen {
+                let at = if selected==99 {a.phase} else {unit(clock/duration(action(selected)))}
+                // Each nudge makes AppKit lay out the whole window, so skip the ones too small to see.
+                if (at-knob).abs()>0.02 { knob = at
+                    let _ = Mac.scalar(ui.slider,Mac.sel(c"setDoubleValue:"),at)
+                }
+            }
+            let s = if selected<40 {posed(action(selected),clock,angle,cfg[0],rgb,bones,cfg[8]==1)} else {live(life,a,toy.look,angle,cfg[0],rgb,bones)}
+            if selected>=40 { s.clock = now%1000.0 }
+            studio(g,ui.preview,s,sheet,if s.kind is .Idle | .Sit | .Groom | .Knead | .Lie | .Sleep {cfg[3]} else {0},clock,angle)
+        }
+        let _ = get(app,c"updateWindows")
+        let hertz = get(get(panel,c"screen"),c"maximumFramesPerSecond").to_f64().clamp(60.0,120.0)
+        pump(app,now+(if paused && !visible && !opened {0.06} else if a.kind==.Sleep && !visible && !toy.held {1.0/30.0} else if (a.still>1.0 || life.mood is .Agent | .Desk) && !toy.held && toy.since>2.0 {1.0/60.0} else {1.0/hertz}))
+        Mac.drain(pool)
+    }
+}

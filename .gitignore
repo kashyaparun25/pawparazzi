@@ -1,0 +1,13 @@
+.DS_Store
+.blood/
+.gemini/
+dist/
+glfw/
+pawparazzi
+*.exe
+*.app
+*.o
+*.obj
+*.pdb
+._*
+AGENTS.md

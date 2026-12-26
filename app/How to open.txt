@@ -1,0 +1,15 @@
+Pawparazzi
+
+Needs a Mac with Apple Silicon (M1 or later) and macOS 15 or later.
+
+1. Drag Pawparazzi onto Applications.
+2. Open it from Applications. macOS will refuse the first time, because the
+   app is not registered with Apple. Click Done.
+3. Open System Settings > Privacy & Security, scroll down to the message
+   about Pawparazzi and click Open Anyway.
+
+You only do this once. To quit, click the cat in the menu bar and choose Quit.
+
+The cat can sit beside your text while you type. For that, macOS asks for the
+Accessibility permission. It is optional. The app reads where the text cursor
+is, never what you type.

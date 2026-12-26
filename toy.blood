@@ -1,0 +1,222 @@
+namespace pawparazzi
+
+// One toy lives on the desktop. Lengths and speeds are in screen points; the ball's radius sets the scale.
+@derive(Copy)
+struct Toy {
+    x:f64=0.0,y:f64=0.0,vx:f64=0.0,vy:f64=0.0,
+    high:f64=0.0,vh:f64=0.0,
+    show:f64=0.0,held:bool=false,since:f64=9.0,away:f64=0.0,look:f64=0.0,
+    axes:[V;3]=[V{x:0.8,y:0.36,z:-0.48},V{x:0.0,y:0.8,z:0.6},V{x:0.6,y:-0.48,z:0.64}],
+    cord:[Point;12]=[Point{x:0.0,y:0.0};12],past:[Point;12]=[Point{x:0.0,y:0.0};12]
+}
+fn length(x:f64,y:f64) -> f64 { (x*x+y*y).sqrt() }
+fn near(p:f64,q:f64,rate:f64,dt:f64) -> f64 { mix(p,q,1.0-(-rate*dt).exp()) }
+
+// Rolling without slipping: the side facing us travels with the ball.
+fn roll(b:Toy,dx:f64,dy:f64,r:f64) -> Toy {
+    let c = b
+    let d = length(dx,dy)
+    if d<0.0001 { return c }
+    let ax = -dy/d
+    let ay = dx/d
+    let s = (d/r).sin()
+    let k = (d/r).cos()
+    for i in 0..3 {
+        let a = b.axes[i]
+        let along = (ax*a.x+ay*a.y)*(1.0-k)
+        c.axes[i] = v(a.x*k+ay*a.z*s+ax*along,a.y*k-ax*a.z*s+ay*along,a.z*k+(ax*a.y-ay*a.x)*s)
+    }
+    c
+}
+// The loose end lies on the floor: friction holds it until the ball tugs.
+fn drag_cord(b:Toy,r:f64,dt:f64) -> Toy {
+    let c = b
+    let keep = (-9.0*dt).exp()
+    for i in 1..12 {
+        let p = b.cord[i]
+        c.cord[i] = Point{x:p.x+(p.x-b.past[i].x)*keep,y:p.y+(p.y-b.past[i].y)*keep}
+        c.past[i] = p
+    }
+    c.cord[0] = Point{x:b.x+0.50*r,y:b.y-0.80*r}
+    // Yarn resists sharp bends.
+    for i in 1..11 {
+        let p = c.cord[i-1]
+        let q = c.cord[i+1]
+        c.cord[i] = Point{x:mix(c.cord[i].x,(p.x+q.x)*0.5,0.18),y:mix(c.cord[i].y,(p.y+q.y)*0.5,0.18)}
+    }
+    for pass in 0..6 {
+        for i in 1..12 {
+            let p = c.cord[i-1]
+            let q = c.cord[i]
+            let dx = q.x-p.x
+            let dy = q.y-p.y
+            let l = length(dx,dy).max(0.001)
+            if l>0.27*r {
+                let f = 0.27*r/l
+                c.cord[i] = Point{x:p.x+dx*f,y:p.y+dy*f}
+            }
+        }
+    }
+    c
+}
+fn drop_toy(b:Toy,x:f64,y:f64,r:f64) -> Toy {
+    let c = b
+    c.x = x
+    c.y = y
+    c.vx = 0.0
+    c.vy = 0.0
+    c.high = 3.2*r
+    c.vh = 0.0
+    c.since = 0.0
+    c.away = 0.0
+    for i in 0..12 {
+        let t = i.to_f64()
+        c.cord[i] = Point{x:x+r*(0.50+0.25*t),y:y-r*(0.80+0.02*t)}
+    }
+    c.past = c.cord
+    c
+}
+fn hit(b:Toy,dx:f64,dy:f64,speed:f64,pop:f64) -> Toy {
+    let c = b
+    let d = length(dx,dy).max(0.001)
+    c.vx = dx/d*speed
+    c.vy = dy/d*speed
+    c.vh = pop
+    c.since = 0.0
+    c
+}
+fn play(old:Toy,cat:Cat,size:f64,hand:Point,press:bool,down:bool,kind:u64,room:Rect,dt:f64) -> Toy {
+    let r = size*0.165
+    let b = old
+    let feet = cat.y-0.206*size
+    let dx = b.x-cat.x
+    let dy = b.y-feet
+    let gap = length(dx,dy)
+    let wanted = kind>0 && b.show>0.0 && (b.held || b.away<4.0)
+    if kind>0 && b.show==0.0 && cat.still>4.2 {
+        let left = cat.x-size*0.74
+        b = drop_toy(b,if left<room.x+r {cat.x+size*0.74} else {left},feet-size*0.10,r)
+        wanted = true
+    }
+    b.show = near(b.show,if wanted {1.0} else {0.0},if wanted {14.0} else {7.0},dt)
+    if b.show<0.01 && !wanted { b.show = 0.0
+        b.held = false
+        return b
+    }
+    b.since += dt
+    b.away = if b.held || gap<size*2.6 {0.0} else {b.away+dt}
+
+    if press && b.show>0.5 && length(hand.x-b.x,hand.y-b.y-b.high)<1.35*r { b.held = true }
+    if b.held && !down { b.held = false
+        b.since = 0.0
+    }
+    if b.held {
+        b.vx = near(b.vx,(hand.x-b.x)*22.0,30.0,dt)
+        b.vy = near(b.vy,(hand.y-b.y)*22.0,30.0,dt)
+        let fast = length(b.vx,b.vy)
+        if fast>2600.0 { b.vx *= 2600.0/fast
+            b.vy *= 2600.0/fast
+        }
+    } else {
+        let fast = length(b.vx,b.vy)
+        let slower = (fast*(-1.7*dt).exp()-size*0.35*dt).max(0.0)
+        b.vx *= slower/fast.max(0.001)
+        b.vy *= slower/fast.max(0.001)
+        if b.since>0.35 {
+            // A cat at full tilt boots the ball. A strolling one leaves it for the pointer to pick up.
+            let pace = length(cat.vx,cat.vy)
+            if cat.kind==.Run && gap<size*0.34 && pace>size*3.0 {
+                b = hit(b,dx+cat.vx*0.12,dy+cat.vy*0.12,(pace*0.9).min(size*13.0),size*1.5)
+            } else if (cat.kind is .Left | .Right | .Hop) && cat.phase>0.40 && cat.phase<0.62 && gap<size*0.95 {
+                b = hit(b,dx,dy*0.5,if cat.seated {size*1.5} else {size*4.0},size*(if cat.seated {0.7} else {1.7}))
+            }
+        }
+    }
+    b.vh -= size*22.0*dt
+    b.high += b.vh*dt
+    if b.high<0.0 { b.high = 0.0
+        b.vh = if b.vh < -size*0.9 {-0.52*b.vh} else {0.0}
+    }
+    let x = b.x+b.vx*dt
+    let y = b.y+b.vy*dt
+    if room.w>0.0 {
+        if x<room.x+r || x>room.x+room.w-r { b.vx *= -0.62 }
+        if y<room.y+r || y>room.y+room.h-r { b.vy *= -0.62 }
+        x = x.clamp(room.x+r,room.x+room.w-r)
+        y = y.clamp(room.y+r,room.y+room.h-r)
+    }
+    if kind==1 { b = roll(b,x-b.x,y-b.y,r) }
+    b.x = x
+    b.y = y
+    b = drag_cord(b,r,dt)
+    let watch = cat.kind is .Sit | .Idle | .Left | .Right
+    b.look = near(b.look,if watch {(b.x-cat.x)/size*0.55} else {0.0}.clamp(-0.6,0.6)*b.show,6.0,dt)
+    b
+}
+fn toy_paint(mut u:[f32],b:Toy,kind:u64,r:f64,clock:f64) {
+    put(mut u,2,kind.to_f64(),b.show,b.high/r,unit(clock/2.4))
+    for i in 0..3 { put(mut u,3+i,b.axes[i].x,b.axes[i].y,b.axes[i].z,0.0) }
+    // A little leftover curl from the ball, drawn across the cord.
+    let curl = b.cord
+    for i in 1..12 {
+        let p = b.cord[i-1]
+        let q = b.cord[i]
+        let l = length(q.x-p.x,q.y-p.y).max(0.001)
+        let w = 0.15*r*(i.to_f64()*0.95).sin()/l
+        curl[i] = Point{x:q.x+(q.y-p.y)*w,y:q.y-(q.x-p.x)*w}
+    }
+    for i in 0..6 {
+        let p = curl[i*2]
+        let q = curl[i*2+1]
+        put(mut u,6+i,(p.x-b.x)/r,(p.y-b.y)/r,(q.x-b.x)/r,(q.y-b.y)/r)
+    }
+}
+
+test "a thrown ball rolls without slipping, bounces off the edge and stops" {
+    let cat = Cat{x:5000.0,y:5000.0,q:standing(),from:standing()}
+    let room = rect(0.0,0.0,600.0,400.0)
+    let b = drop_toy(Toy{show:1.0},300.0,200.0,18.0)
+    b.vx = 900.0
+    let hand = Point{x:9000.0,y:0.0}
+    let far:f64 = 0.0
+    for i in 0..220 {
+        b.away = 0.0
+        b = play(b,cat,108.0,hand,false,false,1,room,1.0/60.0)
+        far = far.max(b.x)
+        assert b.x>=17.8 && b.x<=582.2
+        assert (size_of(b.axes[0])-1.0).abs()<0.001
+    }
+    assert far>580.0
+    assert length(b.vx,b.vy)<0.001
+    assert b.high==0.0
+    for i in 1..12 { assert length(b.cord[i].x-b.cord[i-1].x,b.cord[i].y-b.cord[i-1].y)<0.36*18.0 }
+}
+test "the ball can be picked up, carried and thrown" {
+    let cat = Cat{x:300.0,y:200.0,q:standing(),from:standing()}
+    let room = rect(0.0,0.0,2000.0,900.0)
+    let b = drop_toy(Toy{show:1.0},300.0,200.0,18.0)
+    b.high = 0.0
+    b = play(b,cat,108.0,Point{x:302.0,y:201.0},true,true,1,room,1.0/60.0)
+    assert b.held
+    for i in 0..30 { b = play(b,cat,108.0,Point{x:300.0+10.0*i.to_f64(),y:200.0},false,true,1,room,1.0/60.0) }
+    assert b.x>500.0
+    b = play(b,cat,108.0,Point{x:590.0,y:200.0},false,false,1,room,1.0/60.0)
+    assert !b.held
+    assert b.vx>200.0
+}
+test "a toy only turns up once the cat has settled, and leaves when the cat does" {
+    let cat = Cat{x:300.0,y:200.0,q:standing(),from:standing()}
+    let room = rect(0.0,0.0,2000.0,900.0)
+    let hand = Point{x:9000.0,y:0.0}
+    let b = Toy{}
+    for i in 0..30 { b = play(b,cat,108.0,hand,false,false,1,room,1.0/60.0) }
+    assert b.show==0.0
+    cat.still = 5.0
+    for i in 0..60 { b = play(b,cat,108.0,hand,false,false,1,room,1.0/60.0) }
+    assert b.show>0.9
+    assert length(b.x-cat.x,b.y-cat.y)<108.0
+    cat.still = 0.0
+    cat.x = 1500.0
+    for i in 0..400 { b = play(b,cat,108.0,hand,false,false,1,room,1.0/60.0) }
+    assert b.show==0.0
+}

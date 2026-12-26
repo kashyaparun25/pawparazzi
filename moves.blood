@@ -1,0 +1,186 @@
+namespace pawparazzi
+
+// Moves for being carried, for typing along, and for Agent 00Paw, who mostly goes about on two legs.
+fn dangle(p:f64) -> Pose {
+    let q = standing()
+    let a = p*tau()
+    q.chest = v(0.0,0.40,0.03)
+    q.waist = v(0.0,0.29,0.0)
+    q.hip = v(0.0,0.17,0.01)
+    q.neck = v(0.0,0.215,0.05)
+    q.hang = 0.62
+    q.lift = -0.42
+    q.sway = 0.35*a.sin()
+    q.ears = -0.25
+    q.nod = 0.10
+    q.blink = pulse((p-0.6)/0.02)
+    q.paws = [v(-0.12,0.26,0.19+0.02*a.sin()),v(0.12,0.26,0.19-0.02*a.sin()),
+        v(-0.13,-0.06,0.12+0.025*a.cos()),v(0.13,-0.06,0.12-0.025*a.cos())]
+    q
+}
+fn land(p:f64) -> Pose {
+    // All four feet first, belly nearly to the floor, then a spring back up.
+    let squash = pulse((p-0.16)/0.13)-0.35*pulse((p-0.52)/0.12)
+    let q = standing()
+    q.chest.y -= 0.13*squash
+    q.hip.y -= 0.12*squash
+    q.waist.y -= 0.14*squash
+    q.neck.y -= 0.05*squash
+    q.ears = -0.4*squash
+    q.blink = squash.max(0.0)
+    for i in 0..4 {
+        q.paws[i].x *= 1.0+0.45*squash
+        q.paws[i].z *= 1.0+0.25*squash
+    }
+    q.tilt = 0.12*(p*tau()*3.0).sin()*smooth(0.6,0.7,p)*(1.0-smooth(0.9,1.0,p))
+    q
+}
+fn typing(p:f64) -> Pose {
+    let q = sit(p)
+    q.chest = v(0.0,0.375,0.09)
+    q.neck = v(0.0,0.225,0.045)
+    q.nod = 0.16
+    q.turn = 0.05*(p*tau()*2.0).sin()
+    q.paws[0] = v(-0.085,0.115,0.30)
+    q.paws[1] = v(0.085,0.115,0.30)
+    q
+}
+
+fn upright() -> Pose {
+    let q = standing()
+    q.chest = v(0.0,0.50,0.0)
+    q.waist = v(0.0,0.385,-0.02)
+    q.hip = v(0.0,0.27,-0.02)
+    q.neck = v(0.0,0.215,0.035)
+    q.lift = 0.10
+    q.trail = 0.25
+    q.paws = [v(-0.185,0.255,0.05),v(0.185,0.255,0.05),v(-0.088,0.069,0.02),v(0.088,0.069,0.02)]
+    q
+}
+// Two-legged step: heel ahead, slide back under the body, lift and swing through.
+fn strut(p:f64,reach:f64,high:f64) -> Pose {
+    let q = upright()
+    let a = tau()*p
+    for i in 2..4 {
+        let side = if i==2 {-1.0} else {1.0}
+        let t = unit(p+(if i==2 {0.0} else {0.5}))
+        let swing = ((t-0.56)/0.44).max(0.0)
+        let z = if t<0.56 {1.0-2.0*t/0.56} else {2.0*smooth(0.05,0.95,swing)-1.0}
+        q.paws[i] = v(side*0.075,0.069+high*(swing*tau()*0.5).sin(),reach*z)
+    }
+    let bob = 0.022*(2.0*a-0.6).sin()
+    q.chest.y += bob
+    q.waist.y += bob
+    q.hip.y += bob
+    q.hip.x = 0.026*a.sin()
+    q.chest.x = -0.018*a.sin()
+    q.sway = 0.25*a.sin()
+    q
+}
+fn secret(kind:Action,p:f64) -> Pose {
+    let a = p*tau()
+    match kind {
+        .Stroll | .Moonwalk => {
+            let q = strut(if kind==.Moonwalk {1.0-p} else {p},0.13,if kind==.Moonwalk {0.02} else {0.075})
+            q.paws[0].z = -0.10*a.cos()+0.03
+            q.paws[1] = v(0.14,0.44,0.21)
+            q.tilt = -0.05*a.sin()
+            if kind==.Moonwalk {
+                // Hat down, weight forward, gliding the wrong way.
+                q.chest.z = 0.06
+                q.nod = 0.24
+                q.paws[1] = v(0.19,0.34,-0.10)
+            }
+            q
+        }
+        .Sneak => {
+            let q = strut(p,0.17,0.17)
+            q.chest = v(0.0,0.42+0.02*(2.0*a).sin(),0.11)
+            q.waist = v(0.0,0.35,0.02)
+            q.neck = v(0.0,0.185,0.08)
+            q.paws[0] = v(-0.10,0.40+0.05*a.sin(),0.33)
+            q.paws[1] = v(0.10,0.40-0.05*a.sin(),0.33)
+            q.turn = 0.45*(a*0.5).sin()*(a*0.5).sin()-0.2
+            q.shades = 0.35
+            q.ears = 0.35
+            q
+        }
+        .Peek => {
+            // Slides out from the edge, looks both ways over the shades, ducks back.
+            let q = upright()
+            let out = smooth(0.05,0.18,p)*(1.0-smooth(0.80,0.90,p))
+            q.hang = 0.10
+            q.swing = 0.34*out
+            q.turn = 0.55*(smooth(0.28,0.36,p)-2.0*smooth(0.48,0.58,p)+smooth(0.70,0.78,p))
+            q.shades = out
+            q.ears = 0.4*out
+            q.paws[0] = v(-0.16,0.52,0.19)
+            q
+        }
+        .Inspect => {
+            let q = upright()
+            let scan = (a*2.0).sin()
+            q.chest = v(0.03*scan,0.44,0.09)
+            q.waist = v(0.0,0.35,0.0)
+            q.neck = v(0.0,0.195,0.07)
+            q.nod = 0.10+0.06*(a*4.0).sin()
+            q.turn = 0.22*scan
+            q.shades = 1.0
+            q.paws[0] = v(-0.15+0.05*scan,0.47,0.29)
+            q
+        }
+        .Tip => {
+            let q = upright()
+            let on = smooth(0.08,0.30,p)*(1.0-smooth(0.62,0.88,p))
+            q.paws[0] = blend(q.paws[0],v(-0.24,0.70,0.10),on)
+            q.brim = 0.15*smooth(0.24,0.36,p)*(1.0-smooth(0.60,0.72,p))
+            q.nod = 0.26*on
+            q.happy = on
+            q.shades = on
+            q
+        }
+        .Spotted => {
+            let q = upright()
+            let jolt = pulse((p-0.10)/0.09)
+            q.rise = 0.16*jolt
+            q.shades = 1.0
+            q.ears = 0.8
+            q.brim = 0.12*jolt
+            q.paws[0] = v(-0.26,0.52+0.04*(a*9.0).sin(),0.10)
+            q.paws[1] = v(0.26,0.52-0.04*(a*9.0).sin(),0.10)
+            q.lift = 0.8
+            q.trail = 0.0
+            q
+        }
+        .Notes => {
+            let q = upright()
+            q.neck.z = 0.06
+            let up = smooth(0.60,0.66,p)*(1.0-smooth(0.86,0.92,p))
+            q.nod = mix(0.24,-0.05,up)
+            q.turn = 0.35*up
+            q.shades = 0.7*(1.0-up)
+            q.paws[0] = v(-0.075,0.42,0.255)
+            q.paws[1] = v(0.075+0.02*(a*14.0).sin()*(1.0-up),0.45+0.012*(a*22.0).sin()*(1.0-up),0.27)
+            q
+        }
+        _ => {
+            // At ease: one paw on the pipe, a slow draw, a slower breath out.
+            let q = upright()
+            let draw = smooth(0.10,0.22,p)*(1.0-smooth(0.40,0.52,p))
+            q.chest.y += 0.010*(a*2.0).sin()
+            q.paws[1] = blend(v(0.15,0.43,0.20),v(0.115,0.525,0.25),draw)
+            q.nod = -0.10*smooth(0.50,0.60,p)*(1.0-smooth(0.80,0.95,p))
+            q.turn = 0.16*a.sin()
+            q.tilt = 0.05*a.cos()
+            q.sway = 0.4*a.sin()
+            q.blink = pulse((p-0.45)/0.05)
+            q
+        }
+    }
+}
+test "the agent keeps a planted foot while he strolls" {
+    let a = strut(0.10,0.13,0.075)
+    let b = strut(0.30,0.13,0.075)
+    assert (a.paws[2].z-b.paws[2].z-0.2*0.26/0.56).abs()<0.00001
+    assert a.paws[2].y==0.069 && b.paws[2].y==0.069
+}

@@ -1,0 +1,76 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  BLOOD_CPU: x86-64
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld libglfw3-dev libx11-dev libxfixes-dev libgl-dev libgl1-mesa-dri xvfb xdotool imagemagick
+          curl -fsSL https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: tools/glsl.sh && git diff --exit-code assets/cat.glsl
+      - run: blood check && blood test
+      - run: mkdir pawparazzi-linux && blood build -o pawparazzi-linux/pawparazzi && cp -R assets LICENSE pawparazzi-linux/
+      - name: Run it
+        run: |
+          export DISPLAY=:9
+          Xvfb :9 -screen 0 1280x800x24 & sleep 2
+          xdotool mousemove 600 400
+          ./pawparazzi-linux/pawparazzi & cat=$!
+          sleep 5; kill -0 $cat
+          import -window root linux.png; kill $cat
+      - run: tar czf pawparazzi-linux-x64.tar.gz pawparazzi-linux
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: "pawparazzi-linux-x64.tar.gz\nlinux.png" }
+  windows:
+    runs-on: windows-2022
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          curl.exe -fsSLo install.ps1 https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1
+          ./install.ps1 -Version latest
+          "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
+          curl.exe -fsSLo glfw.zip https://github.com/glfw/glfw/releases/download/3.4/glfw-3.4.bin.WIN64.zip
+          Expand-Archive glfw.zip .
+          Rename-Item glfw-3.4.bin.WIN64 glfw
+      - run: blood check
+      - run: blood test
+      - run: |
+          mkdir pawparazzi-windows
+          blood build -o pawparazzi-windows/pawparazzi.exe
+          Copy-Item -Recurse assets, LICENSE, glfw/lib-vc2022/glfw3.dll pawparazzi-windows
+          Compress-Archive pawparazzi-windows pawparazzi-windows-x64.zip
+      - name: Run it
+        run: |
+          # The build machine has no graphics card, so this step borrows Mesa's software OpenGL.
+          curl.exe -fsSLo mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/24.3.4/mesa3d-24.3.4-release-msvc.7z
+          7z x mesa.7z -omesa -y | Out-Null
+          Copy-Item -Recurse pawparazzi-windows run
+          Copy-Item mesa/x64/*.dll run
+          $cat = Start-Process run/pawparazzi.exe -PassThru -RedirectStandardError err.txt
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          foreach ($i in 0..60) { [System.Windows.Forms.Cursor]::Position = "$(200 + $i * 6), $(300 + $i)"; Start-Sleep -Milliseconds 50 }
+          Start-Sleep 3
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $shot = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
+          $shot.Save("$pwd/windows.png")
+          Get-Content err.txt
+          if ($cat.HasExited) { throw "the cat ran away: $($cat.ExitCode)" }
+          $cat.Kill()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows, path: "pawparazzi-windows-x64.zip\nwindows.png\nerr.txt" }
