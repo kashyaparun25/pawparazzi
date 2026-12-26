@@ -50,8 +50,8 @@ Grab it from [Releases](https://github.com/kashyaparun25/pawparazzi/releases).
 | | Needs | Then |
 | --- | --- | --- |
 | **Mac** | Apple Silicon, macOS 15+ | Drag it to Applications. The first time, macOS will block it because I don't pay Apple for a developer account. Go to System Settings > Privacy & Security and click Open Anyway. |
-| **Linux** | X11, OpenGL 3.3, a compositor and `libglfw3` | Unpack it and run `./pawparazzi` |
-| **Windows** | Windows 10 or 11, OpenGL 3.3 | Unzip it and run `pawparazzi.exe` |
+| **Linux** | X11, OpenGL 3.3, a compositor and GLFW (`sudo apt install libglfw3`) | Unpack it and run `./pawparazzi` |
+| **Windows** | Windows 10 or 11, OpenGL 3.3 | Unzip it and run `pawparazzi.exe`. If SmartScreen complains, click More info, then Run anyway. |
 
 The Mac is where I built this, so it gets the menu bar, the studio and all the settings. Linux and Windows are new and run the same cat. There you control it by pointing at it:
 
