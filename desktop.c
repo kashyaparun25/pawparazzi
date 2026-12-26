@@ -14,7 +14,6 @@
 #include <X11/extensions/Xfixes.h>
 #include <signal.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 #endif
 #define GLFW_INCLUDE_GLCOREARB
@@ -31,6 +30,7 @@ Window glfwGetX11Window(GLFWwindow *w);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef _WIN32
 // Windows only exports OpenGL 1.1, so newer calls are looked up at start.
