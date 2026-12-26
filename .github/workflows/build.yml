@@ -46,7 +46,6 @@ jobs:
           curl.exe -fsSLo glfw.zip https://github.com/glfw/glfw/releases/download/3.4/glfw-3.4.bin.WIN64.zip
           Expand-Archive glfw.zip .
           Rename-Item glfw-3.4.bin.WIN64 glfw
-          "$pwd\glfw\lib-vc2022" >> $env:GITHUB_PATH
           mkdir glfw/include/GL, glfw/include/KHR
           curl.exe -fsSLo glfw/include/GL/glcorearb.h https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/main/api/GL/glcorearb.h
           curl.exe -fsSLo glfw/include/KHR/khrplatform.h https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/main/api/KHR/khrplatform.h
@@ -55,7 +54,7 @@ jobs:
       - run: |
           mkdir pawparazzi-windows
           blood build -o pawparazzi-windows/pawparazzi.exe
-          Copy-Item -Recurse assets, LICENSE, glfw/lib-vc2022/glfw3.dll pawparazzi-windows
+          Copy-Item -Recurse assets, LICENSE pawparazzi-windows
           Compress-Archive pawparazzi-windows pawparazzi-windows-x64.zip
       - name: Run it
         run: |
