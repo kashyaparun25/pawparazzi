@@ -46,6 +46,9 @@ jobs:
           curl.exe -fsSLo glfw.zip https://github.com/glfw/glfw/releases/download/3.4/glfw-3.4.bin.WIN64.zip
           Expand-Archive glfw.zip .
           Rename-Item glfw-3.4.bin.WIN64 glfw
+          mkdir glfw/include/GL, glfw/include/KHR
+          curl.exe -fsSLo glfw/include/GL/glcorearb.h https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/main/api/GL/glcorearb.h
+          curl.exe -fsSLo glfw/include/KHR/khrplatform.h https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/main/api/KHR/khrplatform.h
       - run: blood check
       - run: blood test
       - run: |
