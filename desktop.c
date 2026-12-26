@@ -170,6 +170,11 @@ int32_t paw_start(void) {
     }
     if (!glfwGetWindowAttrib(win[1], GLFW_TRANSPARENT_FRAMEBUFFER))
         fprintf(stderr, "pawparazzi: this desktop has no compositor, so the cat gets a solid box. Start one, such as picom.\n");
+#ifdef _WIN32
+    // Opened from Explorer, the program gets an empty console of its own. Started from a terminal, it leaves that alone.
+    DWORD ids[2];
+    if (GetConsoleProcessList(ids, 2) == 1) FreeConsole();
+#endif
     return 0;
 }
 
